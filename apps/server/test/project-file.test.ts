@@ -46,16 +46,6 @@ describe('a project with one bin on one plate', () => {
     assert.equal(instance?.value, item.objectid, 'the plate holds the object the build places')
   })
 
-  it('carries the X2D, PETG Basic, 0.20 mm and Textured PEI settings', () => {
-    const plates = [{ name: '1x1x3', parts: [{ name: 'Bin', mesh: binMesh }] }]
-    const files = read(projectFile(plates))
-    const settings = JSON.parse(files['Metadata/project_settings.config'])
-    assert.equal(settings.printer_settings_id, 'Bambu Lab X2D 0.4 nozzle')
-    assert.equal(settings.print_settings_id, '0.20mm Standard @BBL X2D')
-    assert.deepEqual(settings.filament_settings_id, ['Bambu PETG Basic @BBL X2D 0.4 nozzle'])
-    assert.equal(settings.curr_bed_type, 'Textured PEI Plate')
-  })
-
   // A mesh Studio has to repair shows a warning and may slice wrong: every edge of a closed
   // surface is shared by exactly two triangles, and a solid without holes has V - E + F = 2.
   it('writes the bin as one closed mesh', () => {

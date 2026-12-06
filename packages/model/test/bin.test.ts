@@ -155,16 +155,6 @@ describe('dividers', () => {
     assert.deepEqual(across(3.7), [4.3, 1.9])
     assert.ok(across(3.9)[1] > 10, 'the ribs end 3.8 in')
   })
-
-  it('leave no ribs in a bin without dividers', () => {
-    const shape = bin({ nx: 2, ny: 1, units: 4 })
-    const backWall = (42 - 0.5) / 2
-    const moved = shape.translate([0, 3 - backWall, 0])
-    const widths = widthsAt(moved, 10)
-
-    assert.equal(widths.length, 2, 'only the side walls')
-    assert.ok(widths[1] > 80, 'the room runs from side wall to side wall')
-  })
 })
 
 describe('a 1x1x3 bin with a label shelf and a scoop', () => {

@@ -34,10 +34,18 @@ export const ObjectAxes = () => {
       </g>
 
       <g fill="currentColor" fontSize="12">
-        <text x="125" y="155" textAnchor="middle">Width</text>
-        <text x="222" y="126">Depth</text>
-        <text x="46" y="94" textAnchor="end">Height</text>
-        <text x="125" y="95" textAnchor="middle" fillOpacity="0.6">front</text>
+        <text x="125" y="155" textAnchor="middle">
+          Width
+        </text>
+        <text x="222" y="126">
+          Depth
+        </text>
+        <text x="46" y="94" textAnchor="end">
+          Height
+        </text>
+        <text x="125" y="95" textAnchor="middle" fillOpacity="0.6">
+          front
+        </text>
       </g>
     </svg>
   )

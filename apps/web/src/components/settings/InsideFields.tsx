@@ -56,8 +56,7 @@ export const InsideFields = ({ config, isDisabled, onChange }: FieldsProps) => {
         label="Dividers"
         about={{
           feature: 'dividers',
-          description:
-            'Ribs between the cells and walls that slide into them. Two cells or more.',
+          description: 'Ribs between the cells and walls that slide into them. Two cells or more.',
         }}
         isSelected={config.dividers}
         isDisabled={isDisabled || !hasSlots(config)}

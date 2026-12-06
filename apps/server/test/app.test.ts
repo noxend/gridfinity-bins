@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -133,11 +133,28 @@ describe('a 1x1x3 build', () => {
     const app = appOn(data)
     const paths = [
       '/api/builds/2x2x3/file',
-      '/api/builds/..%2F..%2Fetc/file',
       `/api/builds/${build.id}/stl/build`,
       `/api/builds/${build.id}/stl/..%2Fbuild.json`,
     ]
     for (const path of paths) {
+      const response = await app.request(path)
+      assert.equal(response.status, 404, path)
+    }
+  })
+
+  // A build one folder above the builds, where the id '../outside' points.
+  it('serves nothing from outside the folder of builds', async () => {
+    const outside = join(data, 'outside')
+    mkdirSync(outside)
+
+    const record = { ...build, id: '../outside', filename: 'secret.3mf' }
+    record.parts = [{ stem: 'secret', name: 'Secret', count: 1 }]
+    writeFileSync(join(outside, 'build.json'), JSON.stringify(record))
+    writeFileSync(join(outside, 'secret.3mf'), 'secret')
+    writeFileSync(join(outside, 'secret.stl'), 'secret')
+
+    const app = appOn(data)
+    for (const path of ['/api/builds/..%2Foutside/file', '/api/builds/..%2Foutside/stl/secret']) {
       const response = await app.request(path)
       assert.equal(response.status, 404, path)
     }
@@ -155,7 +172,10 @@ describe('a 1x1x3 build with a label shelf and a scoop', () => {
     const file = await app.request(`/api/builds/${build.id}/file`)
     assert.equal(file.status, 200)
     const plainFile = await app.request('/api/builds/1x1x3/file')
-    const sizes = [(await file.arrayBuffer()).byteLength, (await plainFile.arrayBuffer()).byteLength]
+    const sizes = [
+      (await file.arrayBuffer()).byteLength,
+      (await plainFile.arrayBuffer()).byteLength,
+    ]
     assert.notEqual(sizes[0], sizes[1], 'the shelf and scoop change the project')
   })
 })
@@ -279,23 +299,22 @@ describe('a baseplate in one piece', () => {
 })
 
 describe('GET /api/history', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'gridfinity-bins-history-'))
+
+  after(() => {
+    rmSync(folder, { recursive: true, force: true })
+  })
+
   it('lists builds newest first', async () => {
-    const app = appOn(data)
+    const app = appOn(folder)
     await postBuild(app, { nx: 1, ny: 1, units: 3, ...plain })
     await postBuild(app, { nx: 1, ny: 2, units: 3, ...plain })
+
     const response = await app.request('/api/history')
     const builds: Build[] = await response.json()
     assert.deepEqual(
       builds.map((each) => each.id),
-      [
-        '1x2x3',
-        'plate-130x90-p60-r2',
-        'plate-300x100',
-        '2x1x2-p50.5',
-        '3x2x3-lid-frame-dividers',
-        '1x1x3-label-scoop',
-        '1x1x3',
-      ],
+      ['1x2x3', '1x1x3'],
     )
   })
 })

@@ -1,17 +1,17 @@
-@import "tailwindcss";
-@import "@heroui/styles";
+@import 'tailwindcss';
+@import '@heroui/styles';
 
 /* System faces only: the page is served from this machine and works offline. */
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
 }
 
 /* Grey surfaces and the lime accent of swithy.com, dark ink on it in both themes. HeroUI
    derives every corner from --radius; at its default of 8 px buttons, tabs, switches and
    slider thumbs are round at the ends, fields 12 px. */
 :root,
-[data-theme="light"] {
+[data-theme='light'] {
   --accent: #a7fb1e;
   --accent-foreground: #1a3300;
   /* Lime text on the light page: the accent itself gives 1.3:1, this step of its ramp 5.4:1. */
@@ -22,7 +22,7 @@
 }
 
 .dark,
-[data-theme="dark"] {
+[data-theme='dark'] {
   /* A visible step between each layer: page < card < control. */
   --background: oklch(0.1448 0 0);
   --surface: oklch(0.2178 0 0);

@@ -212,7 +212,10 @@ const embedClip = (size: BinSize): Shape3D => {
  * underside reaches into the back feet, so it never ends in a flat face over a hollow.
  */
 const embedClipWithFeet = (size: BinSize): Shape3D => {
-  return fuseAll(embedClip(size), eachCell(size, () => pocket(cellOf(size), EMBED)))
+  return fuseAll(
+    embedClip(size),
+    eachCell(size, () => pocket(cellOf(size), EMBED)),
+  )
 }
 
 /** Gaps through shelf and scoop where the dividers along y stand, when the bin has slots. */
@@ -288,8 +291,14 @@ export const bin = (size: BinSize, options: BinOptions = {}): Shape3D => {
   const body = roundedRect(width, depth, OUTER_RADIUS, FOOT_HEIGHT).extrude(top - FOOT_HEIGHT)
   const cell = cellOf(size)
   const hasSlots = options.dividers === true
-  let shape = fuseAll(body, eachCell(size, () => foot(cell))).cut(room(size))
-  shape = cutAll(shape, eachCell(size, () => pocket(cell, 0)))
+  let shape = fuseAll(
+    body,
+    eachCell(size, () => foot(cell)),
+  ).cut(room(size))
+  shape = cutAll(
+    shape,
+    eachCell(size, () => pocket(cell, 0)),
+  )
 
   if (hasSlots) {
     shape = fuseAll(shape, ribs(size))

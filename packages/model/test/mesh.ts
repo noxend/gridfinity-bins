@@ -25,7 +25,11 @@ const crossings = (tris: Point[][], z: number, across: 0 | 1): number[] => {
   const found = new Set<number>()
   for (const tri of tris) {
     const points: Point[] = []
-    for (const [a, b] of [[tri[0], tri[1]], [tri[1], tri[2]], [tri[2], tri[0]]]) {
+    for (const [a, b] of [
+      [tri[0], tri[1]],
+      [tri[1], tri[2]],
+      [tri[2], tri[0]],
+    ]) {
       if ((a[2] - z) * (b[2] - z) < 0) {
         const t = (z - a[2]) / (b[2] - a[2])
         points.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), z])
@@ -67,7 +71,11 @@ export const openEdges = (shape: Shape3D): number => {
     if (new Set(tri.map(key)).size < 3) {
       continue
     }
-    for (const [a, b] of [[tri[0], tri[1]], [tri[1], tri[2]], [tri[2], tri[0]]]) {
+    for (const [a, b] of [
+      [tri[0], tri[1]],
+      [tri[1], tri[2]],
+      [tri[2], tri[0]],
+    ]) {
       const edge = [key(a), key(b)].sort().join(' ')
       counts.set(edge, (counts.get(edge) ?? 0) + 1)
     }

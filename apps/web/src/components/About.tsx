@@ -24,9 +24,7 @@ export const About = () => {
     <div className="flex flex-col gap-3 text-sm">
       <p>
         Gridfinity bins with a snap lid, and baseplates for any space, built to order as Bambu
-        Studio projects. The code is on{' '}
-        <ExternalLink href={REPOSITORY}>GitHub</ExternalLink>
-        .
+        Studio projects. The code is on <ExternalLink href={REPOSITORY}>GitHub</ExternalLink>.
       </p>
 
       <ul className="flex flex-col gap-2">

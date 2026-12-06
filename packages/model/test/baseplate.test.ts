@@ -163,7 +163,13 @@ describe('a baseplate in pieces', () => {
   // The ribs are thinner under a cap, not cut away: the frame runs on under it.
   it('keeps a rib under each cap, with no hole', () => {
     for (const [x, y] of places) {
-      for (const [dx, dy] of [[0, 0], [10, 0], [-10, 0], [0, 10], [0, -10]]) {
+      for (const [dx, dy] of [
+        [0, 0],
+        [10, 0],
+        [-10, 0],
+        [0, 10],
+        [0, -10],
+      ]) {
         const spot = makeBox([x + dx - 0.5, y + dy - 0.5, 0], [x + dx + 0.5, y + dy + 0.5, 2])
         const below = pieces.reduce((sum, piece) => sum + overlap(piece.shape, spot), 0)
         const uncut = overlap(baseplate(layout), spot)
@@ -210,7 +216,11 @@ describe('a baseplate in pieces', () => {
     const [left, right] = pieces
     const caps = makeCompound(placedCaps()) as Shape3D
     assert.equal(overlap(right.shape, caps) + overlap(left.shape, caps), 0)
-    for (const offset of [[-0.5, 0, 0], [0, 0.3, 0], [0, -0.3, 0]] as const) {
+    for (const offset of [
+      [-0.5, 0, 0],
+      [0, 0.3, 0],
+      [0, -0.3, 0],
+    ] as const) {
       const moved = left.shape.clone().translate([...offset])
       assert.ok(overlap(moved, caps) > 0, `left piece moved ${offset.join(', ')}`)
     }
@@ -260,15 +270,24 @@ describe('edge caps on a plate with a different border at the sides', () => {
     const layout = plateLayout({ width: 300, depth: 108.5, pitch: 42, radius: 4 }, BED)
     const pieces = platePieces(layout).map((piece) => piece.shape)
     // Either side of the core, which runs on to the edge.
-    for (const [x0, x1] of [[10, 20], [22, 32]]) {
+    for (const [x0, x1] of [
+      [10, 20],
+      [22, 32],
+    ]) {
       const strip = makeBox([x0, -54.25, -1], [x1, -54, 6])
-      assert.equal(pieces.reduce((sum, piece) => sum + overlap(piece, strip), 0), 0)
+      assert.equal(
+        pieces.reduce((sum, piece) => sum + overlap(piece, strip), 0),
+        0,
+      )
     }
     const front = plateCaps(layout).find((cap) => cap.side === 'front')
     assert.ok(front !== undefined)
     const cap = front.shape.clone().translate([21, -42, 0])
     assert.equal(solidsIn(cap), 1)
-    assert.ok(pieces.every((piece) => overlap(piece, cap) === 0), 'in place')
+    assert.ok(
+      pieces.every((piece) => overlap(piece, cap) === 0),
+      'in place',
+    )
     const round = makeBox([9, -55, 0], [33, -30, 5.1])
     const filled = [...pieces, cap].reduce((sum, shape) => sum + overlap(shape, round), 0)
     const uncut = overlap(baseplate(layout), round)
@@ -286,7 +305,10 @@ describe('edge caps on a plate with a different border at the sides', () => {
     const turned = side.shape.clone().rotate(-90, [0, 0, 0], [0, 0, 1])
     const cap = turned.translate([place.x, place.y, 0])
     assert.equal(solidsIn(cap), 1)
-    assert.ok(pieces.every((piece) => overlap(piece, cap) === 0), 'in place')
+    assert.ok(
+      pieces.every((piece) => overlap(piece, cap) === 0),
+      'in place',
+    )
     const round = makeBox([place.x, place.y - 12, 0], [place.x + 12, place.y + 12, 5.1])
     const filled = [...pieces, cap].reduce((sum, shape) => sum + overlap(shape, round), 0)
     const uncut = overlap(baseplate(layout), round)

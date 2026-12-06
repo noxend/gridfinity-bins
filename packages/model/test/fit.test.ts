@@ -3,7 +3,6 @@ import { before, describe, it } from 'node:test'
 import { makeBox, measureVolume } from 'replicad'
 import { bin, CLEARANCE, GRID, lid, loadKernel } from '../src/index.ts'
 import type { BinSize } from '../src/index.ts'
-import { FLOOR_TOP, TONGUE_INSET } from '../src/design.ts'
 import { endGaps, fitFor, PLAY } from '../fit/fit.ts'
 import type { FitOptions, ObjectSize } from '../fit/fit.ts'
 
@@ -14,6 +13,12 @@ before(async () => {
 // The object stands this far above the floor and in from the front, so its box shares no face
 // with the bin.
 const LIFT = 0.01
+
+// The room's floor: five 0.2 mm layers over the feet's 4.75.
+const FLOOR = 5.75
+
+// The wall under the lid: the plate's edge 2.2 in from the outline and 0.4 for it to rest on.
+const WALL_UNDER_LID = 2.6
 
 type Placed = {
   size: BinSize
@@ -33,10 +38,10 @@ const objectBox = (placed: Placed) => {
   const pitch = size.pitch ?? GRID
   const width = size.nx * pitch - CLEARANCE
   const outline = size.ny * pitch - CLEARANCE
-  const beside = (width - across) / 2 - TONGUE_INSET
+  const beside = (width - across) / 2 - WALL_UNDER_LID
   const gap = endGaps(options, size.units, beside).front
   const front = -outline / 2 + gap + LIFT
-  const floor = FLOOR_TOP + LIFT
+  const floor = FLOOR + LIFT
   const top = floor + object.height + PLAY
   return makeBox([-across / 2, front, floor], [across / 2, front + along, top])
 }

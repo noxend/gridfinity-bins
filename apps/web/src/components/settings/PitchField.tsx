@@ -44,8 +44,8 @@ export const PitchField = (props: PitchFieldProps) => {
         <Info name="About the cell size">
           <CellDiagram />
           <p className="mt-2">
-            The size of one grid cell. The Gridfinity standard is {GRID}{' '}mm. Set
-            your own to match a baseplate with cells of another size.
+            The size of one grid cell. The Gridfinity standard is {GRID}
+            {' '}mm. Set your own to match a baseplate with cells of another size.
           </p>
         </Info>
       </div>

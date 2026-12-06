@@ -75,8 +75,8 @@ export const FitFields = (props: FitFieldsProps) => {
         <Info name="About width, depth and height">
           <ObjectAxes />
           <p className="mt-2">
-            Measure the object from outside. The bin may hold it turned, its depth along the
-            bin’s width.
+            Measure the object from outside. The bin may hold it turned, its depth along the bin’s
+            width.
           </p>
         </Info>
       </div>

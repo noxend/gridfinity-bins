@@ -23,9 +23,10 @@ project with each part on its own plate.
   seam crosses a grid line, the ribs are thinner for a short way, and a cross-shaped cap pressed
   on over them from above locks the pieces together and brings the ribs back to their standard
   shape. A side can be up to 1000 mm, the area up to that of a 700 × 700 mm square.
-- A 3MF for Bambu Studio: the bin, the lid upside down, the grid and the dividers on their own
-  plates; for a baseplate, each piece on its own plate, named by its place (A1, B1, A2), and the
-  caps on as many plates as they take.
+- A 3MF for Bambu Studio, set up for a 256 × 256 mm bed, a 0.4 mm nozzle and PETG: the bin,
+  the lid upside down, the grid and the dividers on their own plates; for a baseplate, each
+  piece on its own plate, named by its place (A1, B1, A2), and the caps on as many plates as
+  they take.
 - Every build is kept on the server, so a configuration built before opens at once.
 
 ## Layout
@@ -36,6 +37,8 @@ project with each part on its own plate.
 - `apps/web`: the page, in React with HeroUI and three.js.
 
 ## Running it
+
+Node 24 or newer.
 
 ```bash
 npm install
