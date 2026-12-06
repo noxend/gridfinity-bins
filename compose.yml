@@ -1,0 +1,11 @@
+# The configurator on the home server: only on loopback, the Cloudflare tunnel
+# forwards gridfinity.swithy.com to it. Builds are kept in ./data.
+services:
+  gridfinity:
+    build: .
+    container_name: gridfinity
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:3020:8765
+    volumes:
+      - ./data:/data

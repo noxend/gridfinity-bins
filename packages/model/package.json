@@ -1,0 +1,25 @@
+{
+  "name": "@gridfinity-bins/model",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./design": "./src/design.ts",
+    "./fit": "./fit/fit.ts",
+    "./plate-layout": "./src/plate-layout.ts",
+    "./standard": "./src/standard.ts"
+  },
+  "dependencies": {
+    "replicad": "^1.2.1",
+    "replicad-opencascadejs": "^1.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "node --test 'test/*.test.ts'"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@gridfinity-bins/server",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
+    "typecheck": "tsc -p .",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@gridfinity-bins/model": "*",
+    "@hono/node-server": "^2.1.11",
+    "fflate": "^0.8.3",
+    "hono": "^4.13.23",
+    "piscina": "^5.4.0"
+  }
+}

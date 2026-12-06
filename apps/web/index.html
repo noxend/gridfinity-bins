@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gridfinity Generator</title>
+    <script>
+      // Apply the theme before first paint so there is no flash of the wrong one.
+      (function () {
+        try {
+          var stored = localStorage.getItem("heroui-theme");
+          var dark =
+            !stored || stored === "system"
+              ? window.matchMedia("(prefers-color-scheme: dark)").matches
+              : stored === "dark";
+          var name = dark ? "dark" : "light";
+          var el = document.documentElement;
+          el.classList.add(name);
+          el.setAttribute("data-theme", name);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-background text-foreground">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
