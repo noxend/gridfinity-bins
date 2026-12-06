@@ -1,11 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
+import WebGL from 'three/addons/capabilities/WebGL.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Inset } from '../../lib/inset'
 import { FIELD_OF_VIEW, floor, framing, freeShare, GLIDE_MS } from '../../lib/viewer'
 import { partMesh, setLimits, smooth } from '../../lib/viewer'
 
 type Load = 'loading' | 'ready' | 'failed'
+
+const NOTES: Record<Exclude<Load, 'ready'> | 'no-webgl', string> = {
+  loading: 'Loading the model…',
+  failed: 'The model did not load',
+  'no-webgl': 'The 3D view needs WebGL 2, which this browser does not offer',
+}
+
+let webglCheck: boolean | undefined
+
+// Search engines render without WebGL; the rest of the page shows all the same. Each check
+// opens a context, so it runs once.
+const hasWebgl = (): boolean => {
+  if (webglCheck === undefined) {
+    webglCheck = WebGL.isWebGL2Available()
+  }
+
+  return webglCheck
+}
 
 type Stage = {
   /** Glides the picture's centre into the area the inset now leaves free. */
@@ -33,9 +52,11 @@ export const Viewer = ({ url, pitch, inset, fitRequest }: ViewerProps) => {
   const stage = useRef<Stage | null>(null)
   const [load, setLoad] = useState<Load>('loading')
 
+  const isWebgl = hasWebgl()
+
   useEffect(() => {
     const element = host.current
-    if (!element) {
+    if (!element || !isWebgl) {
       return
     }
 
@@ -231,7 +252,7 @@ export const Viewer = ({ url, pitch, inset, fitRequest }: ViewerProps) => {
       renderer.dispose()
       renderer.domElement.remove()
     }
-  }, [url, pitch])
+  }, [url, pitch, isWebgl])
 
   useEffect(() => {
     insetNow.current = inset
@@ -243,12 +264,13 @@ export const Viewer = ({ url, pitch, inset, fitRequest }: ViewerProps) => {
   }, [fitRequest])
 
   const free = { paddingLeft: inset.left, paddingBottom: inset.bottom }
+  const shown = isWebgl ? load : 'no-webgl'
 
   return (
     <div ref={host} className="relative size-full cursor-grab active:cursor-grabbing">
-      {load !== 'ready' && (
+      {shown !== 'ready' && (
         <p className="absolute inset-0 grid place-items-center text-sm text-muted" style={free}>
-          {load === 'loading' ? 'Loading the model…' : 'The model did not load'}
+          {NOTES[shown]}
         </p>
       )}
     </div>

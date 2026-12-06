@@ -182,6 +182,7 @@ const App = () => {
 
   return (
     <main className="relative h-dvh overflow-hidden bg-background">
+      <h1 className="sr-only">Gridfinity Generator</h1>
       <Scene
         built={built}
         isBuilding={builds.isBuilding}

@@ -42,7 +42,7 @@ export const SettingsPanel = (props: SettingsPanelProps) => {
       <Card className="floating floating-sheet min-h-0 flex-1 gap-0 p-0">
         <Card.Header className="flex-row items-center gap-3 py-3 pr-3 pl-4">
           <div className="min-w-0 flex-1">
-            <Card.Title className="truncate text-base" render={(title) => <h1 {...title} />}>
+            <Card.Title className="truncate text-base" render={(title) => <h2 {...title} />}>
               {props.title}
             </Card.Title>
             <Card.Description className="group-data-[open=true]/panel:truncate">
@@ -81,7 +81,7 @@ export const SettingsPanel = (props: SettingsPanelProps) => {
                   <Accordion allowsMultipleExpanded defaultExpandedKeys={OPEN_SECTIONS}>
                     {props.sections[each].map((section) => (
                       <Accordion.Item key={section.id} id={section.id}>
-                        <Accordion.Heading level={2}>
+                        <Accordion.Heading level={3}>
                           <Accordion.Trigger>
                             {section.title}
                             <Accordion.Indicator />

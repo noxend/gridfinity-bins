@@ -50,4 +50,5 @@ npm run build   # the page into apps/web/dist
 npm start -w @gridfinity-bins/server                  # 127.0.0.1:8765, PORT, HOST, DATA
 ```
 
-`compose.yml` runs it in one container on port 3020.
+`compose.yml` runs it in one container on port 3020. `VITE_SITE_URL` in `apps/web/.env` is the
+address the page, `robots.txt` and `sitemap.xml` give as the site's own.
