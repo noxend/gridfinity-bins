@@ -6,6 +6,10 @@ project with each part on its own plate.
 
 ![The configurator in Safari](docs/images/configurator.png)
 
+## Printed
+
+![A printed 1 by 1 bin with its lid held up in front of the configurator, and bins with lids and labels on a printed baseplate in a storage box](docs/images/printed.webp)
+
 ## What it does
 
 - Bins 1 to 6 cells wide and deep and 2 to 8 units tall, with standard feet for any Gridfinity
