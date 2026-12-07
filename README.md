@@ -56,3 +56,10 @@ npm start -w @gridfinity-bins/server                  # 127.0.0.1:8765, PORT, HO
 
 `compose.yml` runs it in one container on port 3020. `VITE_SITE_URL` in `apps/web/.env` is the
 address the page, `robots.txt` and `sitemap.xml` give as the site's own.
+
+## Credits
+
+- [Gridfinity](https://gridfinity.xyz/): the modular storage system by Zack Freedman.
+- [Gridfinity Stackable Bin with Lid](https://makerworld.com/en/models/792205) by
+  [Louis](https://makerworld.com/en/@louisdesigns) on MakerWorld, where the idea of a lid under
+  the rim comes from.
