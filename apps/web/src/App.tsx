@@ -63,8 +63,8 @@ const App = () => {
     current = { kind: 'baseplate', ...plate }
   }
 
-  const builds = useBuilds()
-  const built = builds.history?.find((item) => sameBuild(item.config, current)) ?? null
+  const builds = useBuilds(current)
+  const built = builds.built ?? null
 
   const panel = useRef<HTMLDivElement>(null)
   const inset = useInset(panel)
@@ -80,26 +80,25 @@ const App = () => {
   }, [])
 
   // The bin or plate the page opened on is built when the server has not built it, unless the
-  // settings changed while the builds were being read.
+  // settings changed while the server was being asked.
   const opening = useRef(current)
   const shownConfig = useEffectEvent(() => current)
   const buildOpening = useEffectEvent(() => builds.build(opening.current))
   const isOpened = useRef(false)
 
   useEffect(() => {
-    if (builds.history === undefined || isOpened.current) {
+    if (builds.answer === undefined || isOpened.current) {
       return
     }
 
     isOpened.current = true
 
-    const isBuilt = builds.history.some((item) => sameBuild(item.config, opening.current))
     const isShown = sameBuild(opening.current, shownConfig())
 
-    if (!isBuilt && isShown) {
+    if (builds.answer === null && isShown) {
       void buildOpening()
     }
-  }, [builds.history])
+  }, [builds.answer])
 
   // Only a cell size chosen on the page is stored, not one a link brought.
   const change = (next: Config) => {
@@ -184,7 +183,7 @@ const App = () => {
     <main className="relative h-dvh overflow-hidden bg-background">
       <h1 className="sr-only">Gridfinity Generator</h1>
       <Scene
-        built={built}
+        built={builds.built}
         isBuilding={builds.isBuilding}
         inset={inset}
         onBuild={() => void builds.build(current)}
