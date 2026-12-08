@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { renameSync, writeFileSync } from 'node:fs'
+import { renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Piscina } from 'piscina'
@@ -393,6 +393,43 @@ export const makeBuild = async ({ config, folder }: Job): Promise<Build> => {
 /** How many builds may wait while one runs. */
 const QUEUE = 4
 
+/** How much disk the builds of the current code may take; past it the oldest builds go. */
+const LIMIT = 2 * 1024 ** 3
+
+/** The name of a code version's folder, as codeVersion makes it. */
+const VERSION = /^[0-9a-f]{12}$/
+
+const bytesOf = (folder: string): number => {
+  const sizes = filesUnder(folder).map((file) => statSync(file).size)
+  return sizes.reduce((sum, size) => sum + size, 0)
+}
+
+/** A folder of builds as this server writes them: nothing in it but build folders. */
+const holdsOnlyBuilds = (folder: string): boolean => {
+  const names = readdirSync(folder)
+  return names.every((name) => ID.test(name) || PLATE_ID.test(name))
+}
+
+/** The builds of other code versions are never served again. */
+const removeOldVersions = (data: string, current: string) => {
+  if (!existsSync(data)) {
+    return
+  }
+
+  const entries = readdirSync(data, { withFileTypes: true })
+  const old = entries.filter((entry) => {
+    const isVersion = entry.isDirectory() && VERSION.test(entry.name) && entry.name !== current
+    return isVersion && holdsOnlyBuilds(join(data, entry.name))
+  })
+  for (const entry of old) {
+    rmSync(join(data, entry.name), { recursive: true, force: true })
+  }
+
+  if (old.length > 0) {
+    console.log(`removed the builds of old code versions: ${old.length} folders`)
+  }
+}
+
 export const BUSY = 'The server is busy with other builds. Try again in a minute.'
 
 /** Thrown when the queue is full; the API answers it with 503. */
@@ -433,11 +470,20 @@ export type Builds = {
 /**
  * Builds kept under `data/<code version>/<id>/`. `build.json` is written last, so it marks a
  * build that finished. A configuration already building is waited for, not built twice; any other
- * is refused with BusyError while `queue` builds wait.
+ * is refused with BusyError while `queue` builds wait. The folders of other code versions are
+ * removed at the start, and the oldest builds once the builds take more than `limit` bytes.
  */
-export const createBuilds = (data: string, queue = QUEUE): Builds => {
-  const root = join(data, codeVersion())
+export const createBuilds = (data: string, queue = QUEUE, limit = LIMIT): Builds => {
+  const version = codeVersion()
+  const root = join(data, version)
   const running = new Map<string, Promise<Build>>()
+
+  // The server starts even when the cleanup fails.
+  try {
+    removeOldVersions(data, version)
+  } catch (error) {
+    console.error(error)
+  }
 
   const folder = (id: string): string => {
     return join(root, id)
@@ -472,6 +518,16 @@ export const createBuilds = (data: string, queue = QUEUE): Builds => {
     const job: Job = { config, folder: folder(id) }
     const pending = poolOf()
       .run(job)
+      .then((done) => {
+        // The build is answered even when the cleanup fails.
+        try {
+          keepUnderLimit(done.id)
+        } catch (error) {
+          console.error(error)
+        }
+
+        return done
+      })
       .finally(() => running.delete(id))
     running.set(id, pending)
     return pending
@@ -484,6 +540,36 @@ export const createBuilds = (data: string, queue = QUEUE): Builds => {
     const builds = readdirSync(root).map(find)
     const done = builds.filter((each): each is Build => each !== null)
     return done.sort((a, b) => b.built - a.built)
+  }
+
+  // build.json goes first, so a removal cut short leaves an unfinished build, not a finished one
+  // with files missing.
+  const remove = (id: string) => {
+    unlinkSync(join(folder(id), 'build.json'))
+    rmSync(folder(id), { recursive: true, force: true })
+  }
+
+  // Stats every build's files on each new build, on the main thread: the limit bounds the count,
+  // and the worst case, 6000 of the smallest bins, takes 0.4 s. A running total in memory lifts it.
+  const keepUnderLimit = (newest: string) => {
+    const builds = history()
+    const sizes = builds.map((each) => bytesOf(folder(each.id)))
+    let total = sizes.reduce((sum, size) => sum + size, 0)
+    let removed = 0
+
+    for (let index = builds.length - 1; index >= 0 && total > limit; index--) {
+      if (builds[index].id === newest) {
+        continue
+      }
+
+      remove(builds[index].id)
+      total -= sizes[index]
+      removed += 1
+    }
+
+    if (removed > 0) {
+      console.log(`removed the ${removed} oldest builds to stay under ${limit} bytes`)
+    }
   }
 
   return { build, find, folder, history }
