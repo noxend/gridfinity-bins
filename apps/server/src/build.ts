@@ -440,21 +440,51 @@ export class BusyError extends Error {
   }
 }
 
+/** How long the pool waits for another build before it ends, with its thread. */
+const IDLE = 60_000
+
 /**
- * One worker thread for the whole process, made on the first build: a build is a few seconds to
- * a minute of synchronous work, and on the main thread it would hold up every other request.
- * The thread is kept, with its kernel loaded; one that dies is replaced, so the builds queued
- * behind it still run.
+ * One worker thread, made for the first build after a quiet spell: a build is a few seconds to a
+ * minute of synchronous work, and on the main thread it would hold up every other request. One
+ * that dies is replaced, so the builds queued behind it still run. OpenCascade's WASM memory
+ * grows to what the largest build so far needed and never shrinks, so the pool ends once no build
+ * has run for IDLE, and that gives the memory back.
  */
 let pool: Piscina<Job, Build> | null = null
+let inFlight = 0
+let idleTimer: NodeJS.Timeout | null = null
 
-const poolOf = (): Piscina<Job, Build> => {
+const endPool = () => {
+  const old = pool
+
+  // Cleared first: a pool being destroyed refuses builds, so the next one makes a new pool.
+  pool = null
+  idleTimer = null
+  old?.destroy().catch((error) => console.error(error))
+}
+
+const runOnWorker = async (job: Job): Promise<Build> => {
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer)
+    idleTimer = null
+  }
+
   pool ??= new Piscina({
     filename: new URL('./build-worker.ts', import.meta.url).href,
     minThreads: 1,
     maxThreads: 1,
   })
-  return pool
+  inFlight += 1
+
+  try {
+    return await pool.run(job)
+  } finally {
+    inFlight -= 1
+
+    if (inFlight === 0) {
+      idleTimer = setTimeout(endPool, IDLE).unref()
+    }
+  }
 }
 
 export type Builds = {
@@ -516,8 +546,7 @@ export const createBuilds = (data: string, queue = QUEUE, limit = LIMIT): Builds
       return Promise.reject(new BusyError())
     }
     const job: Job = { config, folder: folder(id) }
-    const pending = poolOf()
-      .run(job)
+    const pending = runOnWorker(job)
       .then((done) => {
         // The build is answered even when the cleanup fails.
         try {
