@@ -1,4 +1,4 @@
-import { draw, makeBox, makeCylinder } from 'replicad'
+import { draw, makeBox, makeCompound, makeCylinder } from 'replicad'
 import type { Shape3D } from 'replicad'
 import {
   FLAP_UNDER_TONGUE,
@@ -165,8 +165,9 @@ const bead = (units: number): SidePart => {
 /**
  * A pair of ribs either side of the line x = at, on the wall at y = wall (either sign), and
  * between them the wall as thick as the tongue all the way down, so the slot has one depth.
+ * One solid, as its boxes share faces, and the pairs go into the bin as one compound.
  */
-const ribPair = (at: number, wall: number, units: number): Shape3D[] => {
+const ribPair = (at: number, wall: number, units: number): Shape3D => {
   const top = tongueTopOf(units)
   const sign = Math.sign(wall)
   const outer = wall - sign * RIB_ROOT_INSET
@@ -174,7 +175,7 @@ const ribPair = (at: number, wall: number, units: number): Shape3D[] => {
   const back = wall - sign * TONGUE_INSET
   const fillLow: [number, number, number] = [at - SLOT_HALF, Math.min(outer, back), FLOOR_TOP]
   const fillHigh: [number, number, number] = [at + SLOT_HALF, Math.max(outer, back), top]
-  const ribs: Shape3D[] = [makeBox(fillLow, fillHigh)]
+  const ribs: Shape3D[] = []
   for (const side of [-1, 1]) {
     const near = at + side * SLOT_HALF
     const far = at + side * (SLOT_HALF + RIB)
@@ -182,7 +183,8 @@ const ribPair = (at: number, wall: number, units: number): Shape3D[] => {
     const high: [number, number, number] = [Math.max(near, far), Math.max(outer, inner), top]
     ribs.push(makeBox(low, high))
   }
-  return ribs
+
+  return fuseAll(makeBox(fillLow, fillHigh), ribs)
 }
 
 /** Ribs at every line between cells, on both walls each line meets. */
@@ -190,12 +192,12 @@ const ribs = (size: BinSize): Shape3D[] => {
   const { width, depth } = outlineOf(size)
   const shapes: Shape3D[] = []
   for (const x of cellLines(size.nx, pitchOf(size))) {
-    shapes.push(...ribPair(x, depth / 2, size.units), ...ribPair(x, -depth / 2, size.units))
+    shapes.push(ribPair(x, depth / 2, size.units), ribPair(x, -depth / 2, size.units))
   }
   const turn = (shape: Shape3D) => shape.rotate(90, [0, 0, 0], [0, 0, 1])
   for (const y of cellLines(size.ny, pitchOf(size))) {
     // Made on the y walls at x = y; a quarter turn takes x to y and the y walls to the x walls.
-    const pairs = [...ribPair(y, width / 2, size.units), ...ribPair(y, -width / 2, size.units)]
+    const pairs = [ribPair(y, width / 2, size.units), ribPair(y, -width / 2, size.units)]
     shapes.push(...pairs.map(turn))
   }
   return shapes
@@ -212,10 +214,8 @@ const embedClip = (size: BinSize): Shape3D => {
  * underside reaches into the back feet, so it never ends in a flat face over a hollow.
  */
 const embedClipWithFeet = (size: BinSize): Shape3D => {
-  return fuseAll(
-    embedClip(size),
-    eachCell(size, () => pocket(cellOf(size), EMBED)),
-  )
+  const pockets = eachCell(size, () => pocket(cellOf(size), EMBED))
+  return embedClip(size).fuse(makeCompound(pockets) as Shape3D)
 }
 
 /** Gaps through shelf and scoop where the dividers along y stand, when the bin has slots. */
@@ -291,17 +291,17 @@ export const bin = (size: BinSize, options: BinOptions = {}): Shape3D => {
   const body = roundedRect(width, depth, OUTER_RADIUS, FOOT_HEIGHT).extrude(top - FOOT_HEIGHT)
   const cell = cellOf(size)
   const hasSlots = options.dividers === true
-  let shape = fuseAll(
-    body,
-    eachCell(size, () => foot(cell)),
-  ).cut(room(size))
-  shape = cutAll(
-    shape,
-    eachCell(size, () => pocket(cell, 0)),
-  )
+  const feet = eachCell(size, () => foot(cell))
+  const pockets = eachCell(size, () => pocket(cell, 0))
+
+  // Feet, pockets and rib pairs each go in as one compound: a 6x6x8 bin with every option builds
+  // in 15 s instead of 77 s one by one. OpenCascade needs the pieces of one argument not to
+  // overlap or touch, so the four recesses, which all reach the middle, stay one by one.
+  let shape = body.fuse(makeCompound(feet) as Shape3D).cut(room(size))
+  shape = shape.cut(makeCompound(pockets) as Shape3D)
 
   if (hasSlots) {
-    shape = fuseAll(shape, ribs(size))
+    shape = shape.fuse(makeCompound(ribs(size)) as Shape3D)
   }
 
   shape = cutAll(shape, onEverySide(size, recess(size.units)))
