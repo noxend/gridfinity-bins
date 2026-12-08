@@ -13,7 +13,8 @@ import { BusyError, checked, type Builds } from './build.ts'
  *                                    "radius", "pitch"}, radius and pitch optional
  *                                    -> the build, made or read back; 503 while the
  *                                    queue of builds is full
- *   GET  /api/history                every build of the current code, newest first
+ *   POST /api/lookup                 a configuration, as for /api/build
+ *                                    -> its build when the current code built it, or null
  *   GET  /api/builds/:id/file        the Bambu Studio project
  *   GET  /api/builds/:id/stl/:stem   one part's STL, for the page's 3D view
  */
@@ -45,7 +46,9 @@ export const createApp = (builds: Builds): Hono => {
     }
   })
 
-  app.get('/api/history', (c) => c.json(builds.history()))
+  app.post('/api/lookup', small, config, (c) => {
+    return c.json(builds.built(c.req.valid('json')))
+  })
 
   app.get('/api/builds/:id/file', (c) => {
     const build = builds.find(c.req.param('id'))

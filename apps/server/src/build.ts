@@ -490,11 +490,11 @@ const runOnWorker = async (job: Job): Promise<Build> => {
 export type Builds = {
   /** Builds the configuration, or reads it back when this code built it before. */
   build(config: Config): Promise<Build>
+  /** The configuration's build, when the current code built it. */
+  built(config: Config): Build | null
   find(id: string): Build | null
   /** The folder of a build's files. */
   folder(id: string): string
-  /** Every configuration the current code has built, newest first. */
-  history(): Build[]
 }
 
 /**
@@ -531,6 +531,10 @@ export const createBuilds = (data: string, queue = QUEUE, limit = LIMIT): Builds
     return JSON.parse(readFileSync(record, 'utf8')) as Build
   }
 
+  const built = (config: Config): Build | null => {
+    return find(idOf(config))
+  }
+
   const build = (config: Config): Promise<Build> => {
     const id = idOf(config)
     const done = find(id)
@@ -562,6 +566,7 @@ export const createBuilds = (data: string, queue = QUEUE, limit = LIMIT): Builds
     return pending
   }
 
+  // Newest first.
   const history = (): Build[] => {
     if (!existsSync(root)) {
       return []
@@ -601,5 +606,5 @@ export const createBuilds = (data: string, queue = QUEUE, limit = LIMIT): Builds
     }
   }
 
-  return { build, find, folder, history }
+  return { build, built, find, folder }
 }

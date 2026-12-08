@@ -11,10 +11,10 @@ const api = `http://127.0.0.1:${process.env.PORT ?? 8765}`
 const crawlerFiles = (siteUrl: string): Plugin => {
   const robots = [
     '# /api builds bins and serves their files: nothing there for a search index. The page',
-    '# reads the history to render, so that one stays open.',
+    '# asks whether its bin is built to render, so that one stays open.',
     'User-agent: *',
     'Allow: /',
-    'Allow: /api/history',
+    'Allow: /api/lookup',
     'Disallow: /api/',
     '',
     `Sitemap: ${siteUrl}/sitemap.xml`,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -299,24 +299,39 @@ describe('a baseplate in one piece', () => {
   })
 })
 
-describe('GET /api/history', () => {
-  const folder = mkdtempSync(join(tmpdir(), 'gridfinity-bins-history-'))
+describe('POST /api/lookup', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'gridfinity-bins-lookup-'))
+
+  const lookUp = (app: ReturnType<typeof appOn>, body: unknown) => {
+    return app.request('/api/lookup', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }
 
   after(() => {
     rmSync(folder, { recursive: true, force: true })
   })
 
-  it('lists builds newest first', async () => {
+  it('answers a configuration built before, and null for one never built', async () => {
     const app = appOn(folder)
-    await postBuild(app, { nx: 1, ny: 1, units: 3, ...plain })
-    await postBuild(app, { nx: 1, ny: 2, units: 3, ...plain })
+    const made: Build = await (await postBuild(app, { nx: 1, ny: 1, units: 3, ...plain })).json()
 
-    const response = await app.request('/api/history')
-    const builds: Build[] = await response.json()
-    assert.deepEqual(
-      builds.map((each) => each.id),
-      ['1x2x3', '1x1x3'],
-    )
+    const found = await lookUp(app, { nx: 1, ny: 1, units: 3, ...plain })
+    assert.equal(found.status, 200)
+    assert.deepEqual(await found.json(), made)
+
+    const missing = await lookUp(app, { nx: 1, ny: 2, units: 3, ...plain })
+    assert.equal(missing.status, 200)
+    assert.equal(await missing.json(), null)
+    assert.equal(existsSync(join(folder, readdirSync(folder)[0], '1x2x3')), false)
+  })
+
+  it('refuses a configuration out of range, as a build does', async () => {
+    const response = await lookUp(appOn(folder), { nx: 0, ny: 1, units: 3, ...plain })
+    assert.equal(response.status, 400)
+    assert.match((await response.json()).error, /^nx:/)
   })
 })
 
@@ -330,7 +345,7 @@ describe('while a build runs', () => {
     rmSync(folder, { recursive: true, force: true })
   })
 
-  // The build takes seconds; the history is asked for once the build is under way.
+  // The build takes seconds; a lookup is asked for once the build is under way.
   it('answers another request before the build is done', async () => {
     const app = appOn(folder)
     let isBuilt = false
@@ -341,11 +356,15 @@ describe('while a build runs', () => {
       return response
     })
     await sleep(300)
-    const history = await app.request('/api/history')
+    const lookup = await app.request('/api/lookup', {
+      method: 'POST',
+      body: JSON.stringify({ nx: 1, ny: 1, units: 2, ...plain }),
+      headers: { 'Content-Type': 'application/json' },
+    })
     const waited = Date.now() - started
-    assert.equal(history.status, 200)
-    assert.ok(waited < 2000, `the history came back ${waited} ms after the build started`)
-    assert.equal(isBuilt, false, 'the build was done before the history came back')
+    assert.equal(lookup.status, 200)
+    assert.ok(waited < 2000, `the lookup came back ${waited} ms after the build started`)
+    assert.equal(isBuilt, false, 'the build was done before the lookup came back')
     assert.equal((await building).status, 200)
   })
 
@@ -376,9 +395,14 @@ describe('what the builds keep on disk', () => {
     return sizes.reduce((sum, size) => sum + size, 0)
   }
 
-  const idsIn = async (app: ReturnType<typeof appOn>) => {
-    const builds: Build[] = await (await app.request('/api/history')).json()
-    return builds.map((each) => each.id)
+  // The finished builds under a code version's folder, newest first.
+  const idsIn = (version: string) => {
+    const records = readdirSync(version).map((id) => join(version, id, 'build.json'))
+    const builds: Build[] = records
+      .filter((record) => existsSync(record))
+      .map((record) => JSON.parse(readFileSync(record, 'utf8')))
+
+    return builds.sort((a, b) => b.built - a.built).map((each) => each.id)
   }
 
   after(() => {
@@ -397,10 +421,10 @@ describe('what the builds keep on disk', () => {
     mkdirSync(join(folder, 'abcdefabcdef'))
     writeFileSync(join(folder, 'abcdefabcdef', 'plan.txt'), 'kept')
 
-    const app = appOn(folder)
+    appOn(folder)
 
     assert.deepEqual(readdirSync(folder).sort(), [current, 'abcdefabcdef', 'notes'].sort())
-    assert.deepEqual(await idsIn(app), ['1x1x2'])
+    assert.deepEqual(idsIn(join(folder, current)), ['1x1x2'])
   })
 
   it('removes the oldest builds once they take more than the limit', async () => {
@@ -415,7 +439,7 @@ describe('what the builds keep on disk', () => {
     const app = createApp(createBuilds(folder, undefined, limit))
     await postBuild(app, { nx: 1, ny: 1, units: 2, ...plain })
 
-    assert.deepEqual(await idsIn(app), ['1x1x2', '2x2x2'])
+    assert.deepEqual(idsIn(join(folder, current)), ['1x1x2', '2x2x2'])
     assert.equal((await app.request('/api/builds/1x2x2/file')).status, 404)
     assert.ok(bytesOf(join(folder, current)) <= limit)
   })
@@ -425,8 +449,9 @@ describe('what the builds keep on disk', () => {
     const app = createApp(createBuilds(folder, undefined, 1))
     await postBuild(app, { nx: 1, ny: 1, units: 2, ...plain })
     await postBuild(app, { nx: 1, ny: 2, units: 2, ...plain })
+    const [current] = readdirSync(folder)
 
-    assert.deepEqual(await idsIn(app), ['1x2x2'])
+    assert.deepEqual(idsIn(join(folder, current)), ['1x2x2'])
     assert.equal((await app.request('/api/builds/1x2x2/file')).status, 200)
   })
 })

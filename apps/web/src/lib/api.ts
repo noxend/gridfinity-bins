@@ -67,18 +67,22 @@ const answer = async <T>(response: Response): Promise<T> => {
   return body as T
 }
 
-export const readHistory = async (): Promise<Build[]> => {
-  return answer<Build[]>(await request('/api/history'))
-}
-
-/** Builds the configuration, or gets it back at once when it was built before. */
-export const build = async (config: BuildConfig): Promise<Build> => {
-  const response = await request('/api/build', {
+const post = (path: string, config: BuildConfig): Promise<Response> => {
+  return request(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config),
   })
-  return answer<Build>(response)
+}
+
+/** The configuration's build, or null when the server has not built it. */
+export const lookUp = async (config: BuildConfig): Promise<Build | null> => {
+  return answer<Build | null>(await post('/api/lookup', config))
+}
+
+/** Builds the configuration, or gets it back at once when it was built before. */
+export const build = async (config: BuildConfig): Promise<Build> => {
+  return answer<Build>(await post('/api/build', config))
 }
 
 export const stlUrl = (id: string, stem: string): string => {

@@ -19,7 +19,8 @@ const shownStem = (build: Build, picked: string | null): string | null => {
 }
 
 type SceneProps = {
-  built: Build | null
+  /** Undefined while the server is asked. */
+  built: Build | null | undefined
   isBuilding: boolean
   inset: Inset
   onBuild: () => void
@@ -30,7 +31,7 @@ export const Scene = ({ built, isBuilding, inset, onBuild }: SceneProps) => {
   const [picked, setPicked] = useState<string | null>(null)
   const [fitRequest, setFitRequest] = useState(0)
 
-  const shownBuild = built !== null && !isBuilding ? built : null
+  const shownBuild = built && !isBuilding ? built : null
   const shownId = shownBuild?.id ?? null
   const [pickedIn, setPickedIn] = useState(shownId)
 
