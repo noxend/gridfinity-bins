@@ -2,7 +2,7 @@ import { cellsOnBed, heightOf } from '@gridfinity-bins/model/design'
 import { CLEARANCE, GRID } from '@gridfinity-bins/model/standard'
 import { fitFor } from '@gridfinity-bins/model/fit'
 import type { ObjectSize } from '@gridfinity-bins/model/fit'
-import { capCountOf, plateLayout, radiusLimitOf } from '@gridfinity-bins/model/plate-layout'
+import { plateLayout, radiusLimitOf } from '@gridfinity-bins/model/plate-layout'
 import { PLATE_AREA, PLATE_SIDE, PLATE_STEP } from '@gridfinity-bins/model/plate-layout'
 import type { BuildConfig, Config, PlateConfig } from './api'
 
@@ -159,16 +159,11 @@ export const plateTitle = (plate: PlateConfig): string => {
   return `Baseplate ${plate.width} × ${plate.depth} mm${grid}`
 }
 
-/** Cells, pieces and caps, short enough for one line. */
+/** Cells and pieces, short enough for one line. */
 export const plateSummary = (plate: PlateConfig): string => {
   const layout = layoutOf(plate)
   const pieces = layout.columns.length * layout.rows.length
-  const caps = capCountOf(layout)
-  const parts = [`${layout.nx}×${layout.ny} cells`, count(pieces, 'piece', 'pieces')]
-  if (caps > 0) {
-    parts.push(count(caps, 'cap', 'caps'))
-  }
-  return parts.join(' · ')
+  return [`${layout.nx}×${layout.ny} cells`, count(pieces, 'piece', 'pieces')].join(' · ')
 }
 
 /** What the space gives, in sentences: the cells, the border round them, the pieces. */
@@ -176,7 +171,6 @@ export const plateFacts = (plate: PlateConfig): string[] => {
   const layout = layoutOf(plate)
   const { x, y } = layout.border
   const pieces = layout.columns.length * layout.rows.length
-  const caps = capCountOf(layout)
   const cells = `${layout.nx}×${layout.ny} cells of ${plate.pitch} mm.`
   let border = `A border of ${x} mm at the sides and ${y} mm front and back.`
   if (x === y) {
@@ -187,8 +181,7 @@ export const plateFacts = (plate: PlateConfig): string[] => {
   }
   let print = 'Prints in one piece.'
   if (pieces > 1) {
-    const joints = count(caps, 'cap', 'caps')
-    print = `Prints in ${pieces} pieces, joined by ${joints} pressed on from above.`
+    print = `Prints in ${pieces} pieces that lock together by tabs pushed in from above.`
   }
   return [cells, border, print]
 }

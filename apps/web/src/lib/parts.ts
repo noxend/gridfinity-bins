@@ -8,7 +8,6 @@ const LABELS: Record<string, string> = {
   'divider-y': 'Front to back',
   'divider-x': 'Side to side',
   assembled: 'Assembled',
-  cap: 'Cap',
 }
 
 // A baseplate's pieces go by their place alone: A1, B1, A2.

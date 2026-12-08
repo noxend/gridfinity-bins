@@ -238,8 +238,8 @@ describe('a 2x1x2 build on a grid of 50.5', () => {
   })
 })
 
-// 300 x 100 on a 42 mm grid is 7 x 2 cells, too wide for the bed: pieces of 4 and 3 cells, a
-// cap where the seam crosses each of the three grid lines.
+// 300 x 100 on a 42 mm grid is 7 x 2 cells, too wide for the bed: pieces of 4 and 3 cells, joined
+// by tabs on them.
 describe('a baseplate in two pieces', () => {
   let build: Build
   const app = appOn(data)
@@ -257,14 +257,11 @@ describe('a baseplate in two pieces', () => {
     assert.deepEqual(build.config, config)
   })
 
-  // The seam crosses the grid's front edge, its middle line and its back edge.
-  it('shows the plate put together, then each piece and the caps', async () => {
+  it('shows the plate put together, then each piece', async () => {
     assert.deepEqual(build.parts, [
       { stem: 'assembled', name: 'Baseplate 300x100', count: 1 },
       { stem: 'piece-a1', name: 'Piece A1', count: 1 },
       { stem: 'piece-b1', name: 'Piece B1', count: 1 },
-      { stem: 'cap-front', name: 'Edge cap', count: 2 },
-      { stem: 'cap', name: 'Cap', count: 1 },
     ])
     for (const part of build.parts) {
       const stl = await app.request(`/api/builds/${build.id}/stl/${part.stem}`)
@@ -272,22 +269,21 @@ describe('a baseplate in two pieces', () => {
     }
   })
 
-  it('prints each piece on its own plate and the caps on one', async () => {
+  it('prints each piece on its own plate', async () => {
     assert.deepEqual(build.plates, [
       { name: '300x100 A1', parts: ['Piece A1'] },
       { name: '300x100 B1', parts: ['Piece B1'] },
-      { name: '300x100 caps', parts: ['Edge cap', 'Edge cap', 'Cap'] },
     ])
     const file = await app.request(`/api/builds/${build.id}/file`)
     const files = unzipSync(new Uint8Array(await file.arrayBuffer()))
     const objects = Object.keys(files).filter((name) => name.startsWith('3D/Objects/'))
-    assert.equal(objects.length, 5)
+    assert.equal(objects.length, 2)
   })
 })
 
 // 130 x 90 on a 60 mm grid is 2 x 1 cells with a border of 5 and 15: one piece fits the bed.
 describe('a baseplate in one piece', () => {
-  it('has no caps and no assembled view, and names its grid and corner', async () => {
+  it('has no assembled view, and names its grid and corner', async () => {
     const app = appOn(data)
     const body = { kind: 'baseplate', width: 130, depth: 90, pitch: 60, radius: 2 }
     const response = await postBuild(app, body)

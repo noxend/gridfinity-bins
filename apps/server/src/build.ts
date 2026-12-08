@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Piscina } from 'piscina'
 import { assembled, bin, divider, frame, GRID, lid, loadKernel } from '@gridfinity-bins/model'
-import { plateCaps, plateLayout, platePieces, radiusLimitOf } from '@gridfinity-bins/model'
+import { plateLayout, platePieces, radiusLimitOf } from '@gridfinity-bins/model'
 import { cellsOnBed, isPitch, PITCH_RANGE } from '@gridfinity-bins/model/design'
 import { PLATE_AREA, PLATE_RADIUS } from '@gridfinity-bins/model/plate-layout'
 import { PLATE_SIDE, PLATE_STEP } from '@gridfinity-bins/model/plate-layout'
@@ -305,13 +305,9 @@ const binPlates = (size: string, kinds: Kind[]): Plate[] => {
 /** The gap between the pieces in the assembled view, so the seams show. */
 const SEAM_GAP = 0.4
 
-/** The caps by where they stand: inside the grid, or at its edge with the border behind. */
-const CAP_NAMES = { inner: 'Cap', front: 'Edge cap', left: 'Side cap' }
-
 /**
- * The pieces, a plate each, and the caps that join them on as many plates as they take, and the
- * pieces put together for the page to show first. A plate that needs no cut is one piece with no
- * caps.
+ * The pieces, a plate each, and the pieces put together for the page to show first. A plate that
+ * needs no cut is one piece.
  */
 const plateBuild = (config: PlateConfig, size: string) => {
   const layout = layoutOf(config)
@@ -328,26 +324,6 @@ const plateBuild = (config: PlateConfig, size: string) => {
     kinds.push({ stem, name, count: 1, shape: piece.shape })
     const part = { name, mesh: piece.shape.mesh(MESH) }
     plates.push({ name: `${size} ${piece.name}`, parts: [part] })
-  }
-  const caps: ProjectPart[] = []
-  let capSize = 0
-  for (const cap of plateCaps(layout)) {
-    const name = CAP_NAMES[cap.side]
-    const stem = cap.side === 'inner' ? 'cap' : `cap-${cap.side}`
-    kinds.push({ stem, name, count: cap.count, shape: cap.shape })
-    const part = { name, mesh: cap.shape.mesh(MESH) }
-    caps.push(...Array.from({ length: cap.count }, () => part))
-    const box = cap.shape.boundingBox
-    capSize = Math.max(capSize, box.width, box.height)
-  }
-  // In rows and columns by the largest cap, as many plates as they take.
-  const perSide = Math.max(1, Math.floor((BED + PART_GAP) / (capSize + PART_GAP)))
-  const perPlate = perSide * perSide
-  const capPlates = Math.ceil(caps.length / perPlate)
-  for (let index = 0; index < capPlates; index++) {
-    const parts = caps.slice(index * perPlate, (index + 1) * perPlate)
-    const name = capPlates > 1 ? `${size} caps ${index + 1}` : `${size} caps`
-    plates.push({ name, parts })
   }
   return { kinds, plates }
 }
