@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -356,5 +357,76 @@ describe('while a build runs', () => {
     assert.equal(second.headers.get('Retry-After'), '60')
     assert.deepEqual(await second.json(), { error: BUSY })
     assert.equal((await first).status, 200)
+  })
+})
+
+describe('what the builds keep on disk', () => {
+  const folders: string[] = []
+
+  const newFolder = () => {
+    const folder = mkdtempSync(join(tmpdir(), 'gridfinity-bins-disk-'))
+    folders.push(folder)
+    return folder
+  }
+
+  const bytesOf = (folder: string) => {
+    const entries = readdirSync(folder, { withFileTypes: true, recursive: true })
+    const files = entries.filter((entry) => entry.isFile())
+    const sizes = files.map((entry) => statSync(join(entry.parentPath, entry.name)).size)
+    return sizes.reduce((sum, size) => sum + size, 0)
+  }
+
+  const idsIn = async (app: ReturnType<typeof appOn>) => {
+    const builds: Build[] = await (await app.request('/api/history')).json()
+    return builds.map((each) => each.id)
+  }
+
+  after(() => {
+    for (const folder of folders) {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('removes the folders of old code versions at the start, and nothing else', async () => {
+    const folder = newFolder()
+    await postBuild(appOn(folder), { nx: 1, ny: 1, units: 2, ...plain })
+    const [current] = readdirSync(folder)
+    cpSync(join(folder, current), join(folder, '0123456789ab'), { recursive: true })
+    mkdirSync(join(folder, 'notes'))
+    // Named like a code version, but not one this server wrote.
+    mkdirSync(join(folder, 'abcdefabcdef'))
+    writeFileSync(join(folder, 'abcdefabcdef', 'plan.txt'), 'kept')
+
+    const app = appOn(folder)
+
+    assert.deepEqual(readdirSync(folder).sort(), [current, 'abcdefabcdef', 'notes'].sort())
+    assert.deepEqual(await idsIn(app), ['1x1x2'])
+  })
+
+  it('removes the oldest builds once they take more than the limit', async () => {
+    const folder = newFolder()
+    const first = appOn(folder)
+    await postBuild(first, { nx: 1, ny: 2, units: 2, ...plain })
+    await postBuild(first, { nx: 2, ny: 2, units: 2, ...plain })
+    const [current] = readdirSync(folder)
+    const limit = bytesOf(join(folder, current))
+
+    // One cell takes less than two, so removing the oldest is enough.
+    const app = createApp(createBuilds(folder, undefined, limit))
+    await postBuild(app, { nx: 1, ny: 1, units: 2, ...plain })
+
+    assert.deepEqual(await idsIn(app), ['1x1x2', '2x2x2'])
+    assert.equal((await app.request('/api/builds/1x2x2/file')).status, 404)
+    assert.ok(bytesOf(join(folder, current)) <= limit)
+  })
+
+  it('keeps the newest build when it alone takes more than the limit', async () => {
+    const folder = newFolder()
+    const app = createApp(createBuilds(folder, undefined, 1))
+    await postBuild(app, { nx: 1, ny: 1, units: 2, ...plain })
+    await postBuild(app, { nx: 1, ny: 2, units: 2, ...plain })
+
+    assert.deepEqual(await idsIn(app), ['1x2x2'])
+    assert.equal((await app.request('/api/builds/1x2x2/file')).status, 200)
   })
 })
