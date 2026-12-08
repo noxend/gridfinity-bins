@@ -11,5 +11,6 @@ COPY apps apps
 RUN npm run build
 ENV HOST=0.0.0.0 PORT=8765 DATA=/data
 EXPOSE 8765
+RUN mkdir /data && chown node:node /data
 USER node
 CMD ["node", "apps/server/src/main.ts"]
