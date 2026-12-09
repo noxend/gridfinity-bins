@@ -27,7 +27,7 @@ project with each part on its own plate.
   each grid line. A plate too large for the 256 mm bed is cut on cell lines into pieces, which
   lock together by jigsaw tabs printed on them and pushed in from above, with no overhang to
   print. A side can be up to 1000 mm, the area up to that of a 700 × 700 mm square.
-- A 3MF for Bambu Studio, set up for a 256 × 256 mm bed, a 0.4 mm nozzle and PETG: the bin,
+- A 3MF for Bambu Studio, set up for a 256 × 256 mm bed, a 0.4 mm nozzle and white PLA: the bin,
   the lid upside down, the grid and the dividers on their own plates; for a baseplate, each
   piece on its own plate, named by its place (A1, B1, A2).
 - Every build is kept on the server, so a configuration built before opens at once.
