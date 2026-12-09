@@ -15,8 +15,10 @@ const PLATE_STRIDE = BED * 1.2
 export const PART_GAP = 6
 
 /**
- * Saved by Bambu Studio 02.09.02.62 for the X2D 0.4 nozzle, 0.20mm Standard, Bambu PETG Basic and
- * the Textured PEI plate, and copied into the project unchanged.
+ * Saved by Bambu Studio 02.09.02.62 for the X2D 0.4 nozzle, 0.20mm Standard and the Textured PEI
+ * plate, and copied into the project unchanged but for the filament, Bambu PLA Basic in white, and
+ * two settings that cost no print time to speak of: a precise outer wall and a scarf seam on the
+ * outer contour.
  */
 const settings = readFileSync(new URL('./x2d-settings.json', import.meta.url))
 
@@ -244,7 +246,7 @@ ${platesXml.join('\n')}
 </config>`
 }
 
-/** A Bambu Studio project: every plate with its parts, set up for the X2D and PETG Basic. */
+/** A Bambu Studio project: every plate with its parts, set up for the X2D and PLA Basic. */
 export const projectFile = (plates: Plate[]): Uint8Array => {
   const placed: Placed[] = []
   plates.forEach((plate, index) => {
