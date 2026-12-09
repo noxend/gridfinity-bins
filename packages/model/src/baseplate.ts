@@ -1,6 +1,6 @@
 import { makeBox, makeCompound, makeCylinder } from 'replicad'
 import type { Shape3D } from 'replicad'
-import { fuseAll, loftLevels, OVERRUN, roundedRect } from './shape.ts'
+import { fuseGlued, loftLevels, OVERRUN, roundedRect } from './shape.ts'
 import type { Level } from './shape.ts'
 import { cutsOf, gridStart, TAB_REACH } from './plate-layout.ts'
 import type { PlateLayout } from './plate-layout.ts'
@@ -65,28 +65,140 @@ const isOn = (line: number, cuts: number[]): boolean => {
   return cuts.some((cut) => Math.abs(cut - line) < 1e-6)
 }
 
-/** The whole plate, uncut. */
-export const baseplate = (layout: PlateLayout): Shape3D => {
-  const block = roundedRect(layout.width, layout.depth, layout.radius, 0).extrude(PLATE_HEIGHT)
+/** A rectangle on the plate, from its low corner to its high one. */
+type Area = { x0: number; y0: number; x1: number; y1: number }
+
+const overlaps = (a: Area, b: Area): boolean => {
+  return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+}
+
+const areaOf = (shape: Shape3D): Area => {
+  const [[x0, y0], [x1, y1]] = shape.boundingBox.bounds
+  return { x0, y0, x1, y1 }
+}
+
+/** The area through the plate's height and past it. */
+const boxOf = (area: Area): Shape3D => {
+  return makeBox([area.x0, area.y0, -1], [area.x1, area.y1, PLATE_HEIGHT + 1])
+}
+
+/** A shape and the area it covers, measured once. */
+type Placed = { shape: Shape3D; area: Area }
+
+/** The part cut by every hole that reaches it. */
+const cutNear = (part: Shape3D, area: Area, holes: Placed[]): Shape3D => {
+  const near = holes.filter((hole) => overlaps(hole.area, area))
+  if (near.length === 0) {
+    return part
+  }
+
+  const tools = near.map((hole) => hole.shape.clone())
+  return part.cut(makeCompound(tools) as Shape3D)
+}
+
+/**
+ * The plate as parts that only touch: a cell of the grid, the same for every cell, and the border.
+ * Cells meet each other face to face exactly, and the border meets the cells along the grid's
+ * outline, so the parts are glued together rather than cut out of one block, which is many times
+ * faster on a large plate. Built once per layout.
+ */
+const kitOf = (layout: PlateLayout) => {
+  const { pitch, nx, ny, width, depth } = layout
   const start = gridStart(layout)
-  const sockets: Shape3D[] = []
-  for (let ix = 0; ix < layout.nx; ix++) {
-    for (let iy = 0; iy < layout.ny; iy++) {
-      const x = start.x + (ix + 0.5) * layout.pitch
-      const y = start.y + (iy + 0.5) * layout.pitch
-      sockets.push(socket(layout.pitch).translate([x, y, 0]))
+  const half = pitch / 2
+  const block = roundedRect(width, depth, layout.radius, 0).extrude(PLATE_HEIGHT) as Shape3D
+  const hollow = socket(pitch)
+  const cell = makeBox([-half, -half, 0], [half, half, PLATE_HEIGHT]).cut(hollow)
+  const grid: Area = {
+    x0: start.x,
+    y0: start.y,
+    x1: start.x + nx * pitch,
+    y1: start.y + ny * pitch,
+  }
+  const openings = borderOpenings(layout).map((shape) => ({ shape, area: areaOf(shape) }))
+  const square = { x: width / 2 - layout.radius, y: depth / 2 - layout.radius }
+  const centres: { x: number; y: number }[] = []
+
+  for (let ix = 0; ix < nx; ix++) {
+    for (let iy = 0; iy < ny; iy++) {
+      centres.push({ x: start.x + (ix + 0.5) * pitch, y: start.y + (iy + 0.5) * pitch })
     }
   }
 
-  // The border is opened in the plain block, before the sockets make it heavy to cut.
-  let plate = block as Shape3D
-  const openings = borderOpenings(layout)
-  if (openings !== null) {
-    plate = plate.cut(openings)
+  const cellAreaOf = ({ x, y }: { x: number; y: number }): Area => {
+    return { x0: x - half, y0: y - half, x1: x + half, y1: y + half }
   }
 
-  // One cut by all the sockets together, as the lid's frame does.
-  return plate.cut(makeCompound(sockets) as Shape3D)
+  /** The cells whose centre lies in `area`, each cut by the holes that reach it. */
+  const cellsIn = (area: Area, holes: Placed[]): Shape3D[] => {
+    const inside = centres.filter(({ x, y }) => {
+      return x > area.x0 && x < area.x1 && y > area.y0 && y < area.y1
+    })
+
+    return inside.map((centre) => {
+      let shape = cell.clone().translate([centre.x, centre.y, 0])
+      const isCorner = Math.abs(centre.x) + half > square.x && Math.abs(centre.y) + half > square.y
+      if (isCorner) {
+        shape = shape.intersect(block.clone())
+      }
+
+      return cutNear(shape, cellAreaOf(centre), holes)
+    })
+  }
+
+  /** The border within `area`, cut by the holes that reach it; null where it has none. */
+  const borderIn = (area: Area, holes: Placed[]): Shape3D | null => {
+    const hasSide = layout.border.x > 1e-6 && (area.x0 < grid.x0 || area.x1 > grid.x1)
+    const hasEnd = layout.border.y > 1e-6 && (area.y0 < grid.y0 || area.y1 > grid.y1)
+    if (!hasSide && !hasEnd) {
+      return null
+    }
+
+    const plain = block.clone().intersect(boxOf(area)).cut(boxOf(grid))
+    const border = cutNear(plain, area, openings)
+    return cutNear(border, areaOf(border), holes)
+  }
+
+  /** The plate within a small outline, such as a tab's, built from the plain block. */
+  const plateWithin = (outline: Shape3D): Shape3D => {
+    const area = areaOf(outline)
+    const plate = block.clone().intersect(outline)
+    const holes = [
+      ...openings.filter((opening) => overlaps(opening.area, area)),
+      ...centres
+        .filter((centre) => overlaps(cellAreaOf(centre), area))
+        .map((centre) => {
+          const shape = hollow.clone().translate([centre.x, centre.y, 0])
+          return { shape, area: cellAreaOf(centre) }
+        }),
+    ]
+
+    return cutNear(plate, area, holes)
+  }
+
+  return { cellsIn, borderIn, plateWithin }
+}
+
+const glued = (cells: Shape3D[], others: Shape3D[]): Shape3D => {
+  const grid = fuseGlued(cells, 'full')
+  if (others.length === 0) {
+    return grid
+  }
+
+  return fuseGlued([grid, ...others], 'shift')
+}
+
+/** The whole plate, uncut. */
+export const baseplate = (layout: PlateLayout): Shape3D => {
+  const kit = kitOf(layout)
+  const area: Area = {
+    x0: -layout.width / 2 - 1,
+    y0: -layout.depth / 2 - 1,
+    x1: layout.width / 2 + 1,
+    y1: layout.depth / 2 + 1,
+  }
+  const border = kit.borderIn(area, [])
+  return glued(kit.cellsIn(area, []), border === null ? [] : [border])
 }
 
 /** A rib as the span it takes across its grid line. */
@@ -119,15 +231,15 @@ const gapsOf = (ribs: Rib[], ends: [number, number] | null): [number, number][] 
 /**
  * What the border loses: all of it but the rim, the wall along the grid and the ribs, the rib on
  * a seam widened to a bar. The openings are boxes between the ribs, which never overlap, so they
- * need no fusing; the front and back ones run out into the corners when the sides are open too.
+ * can be cut together; with the sides open too, the front and back ones run out into the corners.
  * A box that reaches into a corner is trimmed to the rim's round there.
  */
-const borderOpenings = (layout: PlateLayout): Shape3D | null => {
+const borderOpenings = (layout: PlateLayout): Shape3D[] => {
   const { border, width, depth, pitch } = layout
   const isSideOpen = isOpen(border.x)
   const isFrontOpen = isOpen(border.y)
   if (!isSideOpen && !isFrontOpen) {
-    return null
+    return []
   }
 
   const start = gridStart(layout)
@@ -143,7 +255,12 @@ const borderOpenings = (layout: PlateLayout): Shape3D | null => {
     const isCornerX = x0 < -square.x || x1 > square.x
     const isCornerY = y0 < -square.y || y1 > square.y
     if (isCornerX && isCornerY) {
-      boxes.push(box.intersect(inner.clone()))
+      // On a corner round enough, the rim's round leaves nothing of the box.
+      const trimmed = box.intersect(inner.clone())
+      if (trimmed.solids.length > 0) {
+        boxes.push(trimmed)
+      }
+
       return
     }
 
@@ -169,7 +286,7 @@ const borderOpenings = (layout: PlateLayout): Shape3D | null => {
     }
   }
 
-  return makeCompound(boxes) as Shape3D
+  return boxes
 }
 
 /** A tab across a seam: at `at` across it, centred at `along` on it. */
@@ -296,68 +413,56 @@ const indexAt = (spans: (readonly [number, number])[], value: number): number =>
 }
 
 /**
- * The plate cut into its pieces. Each piece is the plate within its own span and its tabs'
- * outlines, less the pockets for its neighbours' tabs.
+ * The plate cut into its pieces. Each piece is the plate within its own span, with its tabs, less
+ * the pockets for its neighbours' tabs. A tab is the plate within the tab's outline on the far side
+ * of the seam, so it carries the neighbour's border and socket slope with it.
  */
 export const platePieces = (layout: PlateLayout): PlatePiece[] => {
-  const whole = baseplate(layout)
+  const kit = kitOf(layout)
   const start = gridStart(layout)
   const spans = {
     x: bounds(layout.columns, start.x, layout.pitch, layout.width),
     y: bounds(layout.rows, start.y, layout.pitch, layout.depth),
   }
+  const areaAt = (column: number, row: number): Area => {
+    const [x0, x1] = spans.x[column]
+    const [y0, y1] = spans.y[row]
+    return { x0, y0, x1, y1 }
+  }
+
   const tabs = new Map<string, Shape3D[]>()
-  const pockets = new Map<string, Shape3D[]>()
-  const add = (map: Map<string, Shape3D[]>, column: number, row: number, shape: Shape3D) => {
+  const pockets = new Map<string, Placed[]>()
+  const add = <T>(map: Map<string, T[]>, column: number, row: number, item: T) => {
     const key = `${column},${row}`
-    map.set(key, [...(map.get(key) ?? []), shape])
+    map.set(key, [...(map.get(key) ?? []), item])
   }
 
   for (const joint of jointsOf(layout)) {
     // The male piece is the one just before the seam.
     const before = joint.at - 0.5
-    if (joint.across === 'x') {
-      const column = indexAt(spans.x, before)
-      const row = indexAt(spans.y, joint.along)
-      add(tabs, column, row, tabOf(joint, 0))
-      add(pockets, column + 1, row, tabOf(joint, PLAY))
-    } else {
-      const column = indexAt(spans.x, joint.along)
-      const row = indexAt(spans.y, before)
-      add(tabs, column, row, tabOf(joint, 0))
-      add(pockets, column, row + 1, tabOf(joint, PLAY))
-    }
+    const isX = joint.across === 'x'
+    const column = indexAt(spans.x, isX ? before : joint.along)
+    const row = indexAt(spans.y, isX ? joint.along : before)
+    const female = isX ? { column: column + 1, row } : { column, row: row + 1 }
+    const outline = tabOf(joint, 0).intersect(boxOf(areaAt(female.column, female.row)))
+    add(tabs, column, row, kit.plateWithin(outline))
+    const pocket = tabOf(joint, PLAY)
+    add(pockets, female.column, female.row, { shape: pocket, area: areaOf(pocket) })
   }
 
   const pieces: PlatePiece[] = []
-  spans.y.forEach(([y0, y1], row) => {
-    spans.x.forEach(([x0, x1], column) => {
+  spans.y.forEach((_, row) => {
+    spans.x.forEach((_, column) => {
       const key = `${column},${row}`
-      const box = makeBox([x0, y0, -1], [x1, y1, PLATE_HEIGHT + 1])
-      const region = fuseAll(box, tabs.get(key) ?? [])
-      let shape = whole.clone().intersect(region)
-      const [first, ...rest] = pockets.get(key) ?? []
-      if (first !== undefined) {
-        shape = shape.cut(fuseAll(first, rest))
-      }
-
+      const area = areaAt(column, row)
+      const holes = pockets.get(key) ?? []
+      const border = kit.borderIn(area, holes)
+      const others = [...(border === null ? [] : [border]), ...(tabs.get(key) ?? [])]
+      const shape = glued(kit.cellsIn(area, holes), others)
       const name = `${String.fromCharCode(65 + column)}${row + 1}`
       pieces.push({ name, column, row, shape })
     })
   })
 
   return pieces
-}
-
-/** Pieces in place, moved apart by `gap` at every seam, so the seams show. */
-export const assembled = (pieces: PlatePiece[], gap: number): Shape3D => {
-  const columns = Math.max(...pieces.map((piece) => piece.column)) + 1
-  const rows = Math.max(...pieces.map((piece) => piece.row)) + 1
-  const moved = pieces.map((piece) => {
-    const x = (piece.column - (columns - 1) / 2) * gap
-    const y = (piece.row - (rows - 1) / 2) * gap
-    return piece.shape.clone().translate([x, y, 0])
-  })
-
-  return makeCompound(moved) as Shape3D
 }

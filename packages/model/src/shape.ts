@@ -1,4 +1,4 @@
-import { draw, drawRoundedRectangle, Sketch } from 'replicad'
+import { cast, draw, drawRoundedRectangle, getOC, Sketch } from 'replicad'
 import type { Drawing, Shape3D } from 'replicad'
 import { CLEARANCE, GRID, OUTER_RADIUS } from './standard.ts'
 
@@ -38,6 +38,48 @@ export const fuseAll = (shape: Shape3D, others: Shape3D[]): Shape3D => {
 
 export const cutAll = (shape: Shape3D, others: Shape3D[]): Shape3D => {
   return others.reduce((result, other) => result.cut(other), shape)
+}
+
+/**
+ * Fuses shapes that only touch, all in one operation: a compound passed to `fuse` is one
+ * argument, and the shapes inside one argument are never fused with each other. `glue` names how
+ * they touch, so OCCT can skip the intersections: 'full' where touching faces match exactly,
+ * 'shift' where they only overlap. OCCT does not check it; shapes that really cross come out wrong.
+ */
+export const fuseGlued = (shapes: Shape3D[], glue: 'full' | 'shift'): Shape3D => {
+  const [first, ...rest] = shapes
+  if (rest.length === 0) {
+    return first
+  }
+
+  const oc = getOC()
+  const objects = new oc.NCollection_List_TopoDS_Shape()
+  objects.Append(first.wrapped)
+  const tools = new oc.NCollection_List_TopoDS_Shape()
+  for (const shape of rest) {
+    tools.Append(shape.wrapped)
+  }
+
+  const fuse = new oc.BRepAlgoAPI_Fuse()
+  fuse.SetArguments(objects)
+  fuse.SetTools(tools)
+  const mode = glue === 'full' ? 'BOPAlgo_GlueFull' : 'BOPAlgo_GlueShift'
+  fuse.SetGlue(oc.BOPAlgo_GlueEnum[mode])
+  const progress = new oc.Message_ProgressRange()
+  try {
+    fuse.Build(progress)
+    if (fuse.HasErrors()) {
+      throw new Error('a glued fuse failed')
+    }
+
+    fuse.SimplifyResult(true, true, 0.001)
+    return cast(fuse.Shape()) as Shape3D
+  } finally {
+    progress.delete()
+    fuse.delete()
+    tools.delete()
+    objects.delete()
+  }
 }
 
 const single = (sketch: unknown): Sketch => {

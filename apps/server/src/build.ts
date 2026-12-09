@@ -4,7 +4,7 @@ import { renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Piscina } from 'piscina'
-import { assembled, bin, divider, frame, GRID, lid, loadKernel } from '@gridfinity-bins/model'
+import { bin, divider, frame, GRID, lid, loadKernel } from '@gridfinity-bins/model'
 import { plateLayout, platePieces, radiusLimitOf } from '@gridfinity-bins/model'
 import { cellsOnBed, isPitch, PITCH_RANGE } from '@gridfinity-bins/model/design'
 import { PLATE_AREA, PLATE_RADIUS } from '@gridfinity-bins/model/plate-layout'
@@ -12,7 +12,8 @@ import { PLATE_SIDE, PLATE_STEP } from '@gridfinity-bins/model/plate-layout'
 import type { BinSize, PlateLayout } from '@gridfinity-bins/model'
 import type { Shape3D } from 'replicad'
 import { BED, PART_GAP, projectFile } from './project-file/index.ts'
-import type { Part as ProjectPart, Plate } from './project-file/index.ts'
+import type { Mesh, Part as ProjectPart, Plate } from './project-file/index.ts'
+import { stlOf } from './project-file/stl.ts'
 
 export type BinConfig = {
   kind: 'bin'
@@ -226,6 +227,14 @@ const writeWhole = (path: string, data: string | Uint8Array) => {
 
 type Kind = Part & { shape: Shape3D }
 
+/** A kind of part meshed once, for its STL and for the project alike. */
+type Meshed = Part & { mesh: Mesh }
+
+const meshed = (kind: Kind): Meshed => {
+  const { shape, ...part } = kind
+  return { ...part, mesh: shape.mesh(MESH) }
+}
+
 /** A divider laid flat for printing: its length along y, its height along x. */
 const flatDivider = (size: BinSize, along: 'x' | 'y'): Shape3D => {
   const shape = divider(size, along)
@@ -278,18 +287,18 @@ const binParts = (config: BinConfig): Kind[] => {
  * The bin, the lid and the frame on a plate each, and the dividers in rows as many as fit on a
  * plate.
  */
-const binPlates = (size: string, kinds: Kind[]): Plate[] => {
+const binPlates = (size: string, kinds: Meshed[]): Plate[] => {
   const plates: Plate[] = []
   const dividers: ProjectPart[] = []
   let dividerWidth = 0
   for (const kind of kinds) {
-    const part = { name: kind.name, mesh: kind.shape.mesh(MESH) }
+    const part = { name: kind.name, mesh: kind.mesh }
     if (!kind.stem.startsWith('divider')) {
       const name = kind.stem === 'bin' ? size : `${size} ${kind.stem}`
       plates.push({ name, parts: [part] })
       continue
     }
-    dividerWidth = kind.shape.boundingBox.width
+    dividerWidth = widthOf(kind.mesh)
     for (let index = 0; index < kind.count; index++) {
       dividers.push(part)
     }
@@ -305,25 +314,64 @@ const binPlates = (size: string, kinds: Kind[]): Plate[] => {
 /** The gap between the pieces in the assembled view, so the seams show. */
 const SEAM_GAP = 0.4
 
+/** How far the mesh reaches along x. */
+const widthOf = (mesh: Mesh): number => {
+  let low = Infinity
+  let high = -Infinity
+  for (let at = 0; at < mesh.vertices.length; at += 3) {
+    low = Math.min(low, mesh.vertices[at])
+    high = Math.max(high, mesh.vertices[at])
+  }
+
+  return high - low
+}
+
+type MeshedPiece = { column: number; row: number; mesh: Mesh }
+
+/** The pieces' meshes in place, moved apart by `gap` at every seam, so the seams show. */
+const assembled = (pieces: MeshedPiece[], gap: number): Mesh => {
+  const columns = Math.max(...pieces.map((piece) => piece.column)) + 1
+  const rows = Math.max(...pieces.map((piece) => piece.row)) + 1
+  const vertices: number[] = []
+  const triangles: number[] = []
+
+  for (const piece of pieces) {
+    const x = (piece.column - (columns - 1) / 2) * gap
+    const y = (piece.row - (rows - 1) / 2) * gap
+    const first = vertices.length / 3
+    const { mesh } = piece
+    for (let at = 0; at < mesh.vertices.length; at += 3) {
+      vertices.push(mesh.vertices[at] + x, mesh.vertices[at + 1] + y, mesh.vertices[at + 2])
+    }
+
+    for (const index of mesh.triangles) {
+      triangles.push(first + index)
+    }
+  }
+
+  return { vertices, triangles }
+}
+
 /**
  * The pieces, a plate each, and the pieces put together for the page to show first. A plate that
  * needs no cut is one piece.
  */
 const plateBuild = (config: PlateConfig, size: string) => {
   const layout = layoutOf(config)
-  const pieces = platePieces(layout)
-  const kinds: Kind[] = []
+  const pieces = platePieces(layout).map(({ name, column, row, shape }) => {
+    return { name, column, row, mesh: shape.mesh(MESH) }
+  })
+  const kinds: Meshed[] = []
   const plates: Plate[] = []
   if (pieces.length > 1) {
-    const shape = assembled(pieces, SEAM_GAP)
-    kinds.push({ stem: 'assembled', name: `Baseplate ${size}`, count: 1, shape })
+    const mesh = assembled(pieces, SEAM_GAP)
+    kinds.push({ stem: 'assembled', name: `Baseplate ${size}`, count: 1, mesh })
   }
   for (const piece of pieces) {
     const name = `Piece ${piece.name}`
     const stem = `piece-${piece.name.toLowerCase()}`
-    kinds.push({ stem, name, count: 1, shape: piece.shape })
-    const part = { name, mesh: piece.shape.mesh(MESH) }
-    plates.push({ name: `${size} ${piece.name}`, parts: [part] })
+    kinds.push({ stem, name, count: 1, mesh: piece.mesh })
+    plates.push({ name: `${size} ${piece.name}`, parts: [{ name, mesh: piece.mesh }] })
   }
   return { kinds, plates }
 }
@@ -332,7 +380,7 @@ const buildOf = (config: Config, size: string) => {
   if (config.kind === 'baseplate') {
     return plateBuild(config, size)
   }
-  const kinds = binParts(config)
+  const kinds = binParts(config).map(meshed)
   return { kinds, plates: binPlates(size, kinds) }
 }
 
@@ -347,8 +395,7 @@ export const makeBuild = async ({ config, folder }: Job): Promise<Build> => {
   mkdirSync(folder, { recursive: true })
   const { kinds, plates } = buildOf(config, size)
   for (const kind of kinds) {
-    const stl = await kind.shape.blobSTL({ ...MESH, binary: true }).arrayBuffer()
-    writeWhole(join(folder, `${kind.stem}.stl`), new Uint8Array(stl))
+    writeWhole(join(folder, `${kind.stem}.stl`), stlOf(kind.mesh))
   }
   const project = projectFile(plates)
   const result: Build = {
