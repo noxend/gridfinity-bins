@@ -204,7 +204,8 @@ describe('a baseplate in pieces', () => {
     assertApart(pieces)
   })
 
-  // The pocket is 0.14 larger all round than the tab: further than that, a tab runs into it.
+  // The pocket is 0.22 larger than the tab on every side; its sides at 30 degrees let it pull
+  // 0.22 / sin 30 = 0.44 and slide 0.25 before it runs into the pocket.
   it('locks the pieces against pulling apart and sliding along the seam', () => {
     for (const offset of [
       [-0.5, 0, 0],
@@ -279,6 +280,25 @@ describe('a seam out to a narrow border', () => {
       assert.ok(Math.abs(kept - uncut) < 0.001, `${kept} of ${uncut}`)
       assert.ok(collides(pieces, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
     })
+  }
+})
+
+// 130 x 90: 3 x 2 cells, a closed border of 3 front and back, cut after the second column on a
+// 90 mm bed. The seam crosses one inner rib and the grid's front and back edges.
+it('holds by each tab of a seam on its own, at the grid edge under a closed border too', () => {
+  const layout = plateLayout({ width: 130, depth: 90, pitch: 42, radius: 4 }, 90)
+  const pieces = platePieces(layout)
+  assert.equal(pieces.length, 2)
+  for (const [y0, y1] of [
+    [-46, -38],
+    [-4, 4],
+    [38, 46],
+  ]) {
+    const band = makeBox([-70, y0, -1], [70, y1, 6])
+    const within = pieces.map((piece) => {
+      return { ...piece, shape: piece.shape.clone().intersect(band.clone()) }
+    })
+    assert.ok(collides(within, 0, [-0.5, 0, 0]), `A1 pulled off B1 between y ${y0} and ${y1}`)
   }
 })
 

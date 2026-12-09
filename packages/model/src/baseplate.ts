@@ -1,5 +1,5 @@
-import { makeBox, makeCompound, makeCylinder } from 'replicad'
-import type { Shape3D } from 'replicad'
+import { draw, makeBox, makeCompound, makeCylinder } from 'replicad'
+import type { Shape3D, Sketch } from 'replicad'
 import { fuseGlued, loftLevels, OVERRUN, roundedRect } from './shape.ts'
 import type { Level } from './shape.ts'
 import { cutsOf, gridStart, TAB_REACH } from './plate-layout.ts'
@@ -11,8 +11,9 @@ import { BASEPLATE_RADIUS, BASEPLATE_STRAIGHT, BASEPLATE_UPPER } from './standar
  * A baseplate for a space of any size: an open frame of whole cells, an even border round it. A
  * border wide enough is opened to a rim, a wall along the grid and a rib on each grid line. One
  * too large for the bed is cut on cell lines into pieces joined by jigsaw tabs. A tab is a flat
- * outline stood straight up through the plate and trimmed by it, so no face of a tab or of its
- * pocket points down. The plate is centred on the origin, its bottom at z 0.
+ * outline stood straight up, a trapezoid cut flat below the plate's top or, where a band at the
+ * grid's edge is too narrow for it, a round one trimmed by the plate. Its pocket goes through the
+ * plate, so no face of either points down. The plate is centred on the origin, its bottom at z 0.
  */
 
 export const PLATE_HEIGHT = BASEPLATE_HEIGHT
@@ -26,12 +27,27 @@ const MIN_OPENING = 3
 /** The rib on a seam through an open border, widened to hold a tab and its pocket. */
 const SEAM_BAR = 9
 
-/** The tab: a neck from the seam, then a round head reaching TAB_REACH past the seam. */
+/** The tab: a trapezoid this wide at its seam and at its far end, its sides at 30 degrees. */
+const TAB_ROOT = 1.6
+const TAB_END = 3.2
+const TAB_SLOPE = Math.tan(Math.PI / 6)
+const TRAPEZOID_REACH = (TAB_END - TAB_ROOT) / 2 / TAB_SLOPE
+/** Off the tab's two outer corners, which the pocket's corners print rounded. */
+const TAB_CORNER_CUT = 0.3
+/** The pocket is the tab this much larger on every side, chosen from coupons at 0.18 and 0.22. */
+const PLAY = 0.22
+/** The pocket's half width at its far end, its widest. */
+const POCKET_HALF =
+  TAB_ROOT / 2 + PLAY * Math.hypot(1, TAB_SLOPE) + TAB_SLOPE * (TRAPEZOID_REACH + PLAY)
+/**
+ * The round tab, for a grid-edge joint whose band is too narrow for the trapezoid's pocket: a
+ * neck from the seam, then a round head reaching TAB_REACH past the seam. Its pocket is
+ * ROUND_PLAY larger all round; more would break through the plate's outside with no border.
+ */
 const NECK_WIDTH = 1.6
 const HEAD_RADIUS = 1.2
 const HEAD_AT = TAB_REACH - HEAD_RADIUS
-/** The pocket is the tab this much larger all round, as the printed 120 x 120 coupon fitted. */
-const PLAY = 0.14
+const ROUND_PLAY = 0.14
 /** The half rib at the grid's edge, at its foot, from the grid line in. */
 const HALF_RIB = BASEPLATE_UPPER + BASEPLATE_LOWER
 /**
@@ -289,14 +305,46 @@ const borderOpenings = (layout: PlateLayout): Shape3D[] => {
   return boxes
 }
 
+/** Where a tab sits along a seam, and whether it is the round one. */
+type Stop = { along: number; round: boolean }
+
 /** A tab across a seam: at `at` across it, centred at `along` on it. */
-type Joint = { across: 'x' | 'y'; at: number; along: number }
+type Joint = Stop & { across: 'x' | 'y'; at: number }
+
+type Point = [number, number]
 
 /**
- * The tab of a joint grown by `grow` all round, through the plate's height and past it. Across x
- * it points to +x, across y to +y, so the piece on the left or in front carries it.
+ * An outline given across the seam (u, from the seam towards the female piece) and along it (v),
+ * stood up through the plate's height and past it. Across x it points to +x, across y to +y, so
+ * the piece on the left or in front carries the tab.
  */
-const tabOf = (joint: Joint, grow: number): Shape3D => {
+const upright = (joint: Joint, points: Point[]): Shape3D => {
+  const placed = points.map(([u, v]): Point => {
+    if (joint.across === 'x') {
+      return [joint.at + u, joint.along + v]
+    }
+
+    return [joint.along + v, joint.at + u]
+  })
+
+  const [first, ...rest] = placed
+  let pen = draw(first)
+  for (const point of rest) {
+    pen = pen.lineTo(point)
+  }
+
+  const sketch = pen.close().sketchOnPlane('XY', -1) as Sketch
+
+  return sketch.extrude(PLATE_HEIGHT + 2) as Shape3D
+}
+
+/** The tab's half width at `u` past its seam. */
+const tabHalf = (u: number): number => {
+  return TAB_ROOT / 2 + TAB_SLOPE * u
+}
+
+/** The round tab grown by `grow` all round, placed as `upright` places an outline. */
+const roundTabOf = (joint: Joint, grow: number): Shape3D => {
   const half = NECK_WIDTH / 2 + grow
   const bottom = -1
   const height = PLATE_HEIGHT + 2
@@ -310,6 +358,75 @@ const tabOf = (joint: Joint, grow: number): Shape3D => {
   return tab.rotate(90, [0, 0, 0], [0, 0, 1]).translate([joint.along, joint.at, 0])
 }
 
+const tabOf = (joint: Joint): Shape3D => {
+  if (joint.round) {
+    return roundTabOf(joint, 0)
+  }
+
+  const back = -1
+  const cutAt = TRAPEZOID_REACH - TAB_CORNER_CUT
+  const end = tabHalf(TRAPEZOID_REACH) - TAB_CORNER_CUT
+
+  return upright(joint, [
+    [back, -tabHalf(back)],
+    [cutAt, -tabHalf(cutAt)],
+    [TRAPEZOID_REACH, -end],
+    [TRAPEZOID_REACH, end],
+    [cutAt, tabHalf(cutAt)],
+    [back, tabHalf(back)],
+  ])
+}
+
+/** The tab with every side moved out by its play, the trapezoid's corners sharp. */
+const pocketOf = (joint: Joint): Shape3D => {
+  if (joint.round) {
+    return roundTabOf(joint, ROUND_PLAY)
+  }
+
+  const half = (u: number) => {
+    return tabHalf(u) + PLAY * Math.hypot(1, TAB_SLOPE)
+  }
+  const back = -1 - PLAY
+  const front = TRAPEZOID_REACH + PLAY
+
+  return upright(joint, [
+    [back, -half(back)],
+    [front, -half(front)],
+    [front, half(front)],
+    [back, half(back)],
+  ])
+}
+
+/**
+ * The plate within a tab's outline, cut flat at the lowest point of its top, so the tab keeps no
+ * sliver of the socket slope it reaches into. The top is every face that is neither upright nor
+ * the bottom: the plate has no face pointing down but its bottom. Upright is told by the
+ * normal's tilt, not by the sign of the area seen from above, which the mesh's 32-bit vertices
+ * leave as noise on an upright face.
+ */
+const flatTop = (tab: Shape3D): Shape3D => {
+  const { vertices, triangles } = tab.mesh({ tolerance: 0.01, angularTolerance: 0.1 })
+  let lowest = PLATE_HEIGHT
+  for (let index = 0; index < triangles.length; index += 3) {
+    const [a, b, c] = [0, 1, 2].map((corner) => {
+      const start = triangles[index + corner] * 3
+      return [vertices[start], vertices[start + 1], vertices[start + 2]]
+    })
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+    const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    const tilt = Math.abs(normal[2]) / Math.hypot(...normal)
+    const isBottom = Math.max(a[2], b[2], c[2]) < 1e-6
+    if (tilt > 0.01 && !isBottom) {
+      lowest = Math.min(lowest, a[2], b[2], c[2])
+    }
+  }
+
+  const [low, high] = tab.boundingBox.bounds
+  const below = makeBox([low[0] - 1, low[1] - 1, -1], [high[0] + 1, high[1] + 1, lowest])
+  return tab.intersect(below)
+}
+
 /**
  * How far in from the grid's edge a tab there is centred: in the middle of the band of solid
  * border outside the grid line and half rib inside it.
@@ -320,19 +437,19 @@ const edgeShiftOf = (border: number): number => {
 
 /** Whether that band leaves the pocket a wall of at least MIN_POCKET_WALL either side. */
 const holdsEdgeTab = (border: number): boolean => {
-  const pocket = 2 * (HEAD_RADIUS + PLAY)
-  return (border + HALF_RIB - pocket) / 2 >= MIN_POCKET_WALL
+  return (border + HALF_RIB - 2 * POCKET_HALF) / 2 >= MIN_POCKET_WALL
 }
 
 /**
  * Where the tabs sit along the seams that run along `axis`, for each stretch between two pieces: at
  * each grid line within the stretch, and at an end of the seam either in the middle of an open
  * border, on the seam bar, or at the grid's edge. A grid-edge tab that would leave its pocket too
- * thin a wall is left out, unless its stretch would then have none. That is a plate one cell deep
- * with a border under 0.73: the pocket's outer wall is thinner than a line, down to 0.085 with no
- * border, so the pocket shows on the outside, and the pieces still lock.
+ * thin a wall, under a closed border narrower than 2.01, is left out, unless its stretch would
+ * then have none, as on a stretch one cell long. Its tab there is the round one, its pocket
+ * narrower: the outer wall is thinner than a line, down to 0.085 with no border, so the pocket
+ * shows on the outside, and the pieces still lock.
  */
-const alongSeam = (layout: PlateLayout, axis: 'x' | 'y'): number[] => {
+const alongSeam = (layout: PlateLayout, axis: 'x' | 'y'): Stop[] => {
   const { pitch } = layout
   const start = gridStart(layout)[axis]
   const cells = axis === 'x' ? layout.nx : layout.ny
@@ -343,7 +460,7 @@ const alongSeam = (layout: PlateLayout, axis: 'x' | 'y'): number[] => {
   const shift = edgeShiftOf(border)
   const middle = (start - GRID_WALL + (-extent / 2 + RIM)) / 2
   const keepsEdge = isOpen(border) || holdsEdgeTab(border)
-  const alongs: number[] = []
+  const alongs: Stop[] = []
   for (let index = 0; index + 1 < stops.length; index++) {
     const low = stops[index]
     const high = stops[index + 1]
@@ -362,9 +479,14 @@ const alongSeam = (layout: PlateLayout, axis: 'x' | 'y'): number[] => {
       ends.push(isOpen(border) ? -middle : high - shift)
     }
 
-    alongs.push(...lines)
+    for (const along of lines) {
+      alongs.push({ along, round: false })
+    }
+
     if (keepsEdge || lines.length === 0) {
-      alongs.push(...ends)
+      for (const along of ends) {
+        alongs.push({ along, round: !keepsEdge })
+      }
     }
   }
 
@@ -378,15 +500,15 @@ const jointsOf = (layout: PlateLayout): Joint[] => {
   const joints: Joint[] = []
   const alongY = alongSeam(layout, 'y')
   for (const at of xCuts) {
-    for (const along of alongY) {
-      joints.push({ across: 'x', at, along })
+    for (const stop of alongY) {
+      joints.push({ ...stop, across: 'x', at })
     }
   }
 
   const alongX = alongSeam(layout, 'x')
   for (const at of yCuts) {
-    for (const along of alongX) {
-      joints.push({ across: 'y', at, along })
+    for (const stop of alongX) {
+      joints.push({ ...stop, across: 'y', at })
     }
   }
 
@@ -415,7 +537,7 @@ const indexAt = (spans: (readonly [number, number])[], value: number): number =>
 /**
  * The plate cut into its pieces. Each piece is the plate within its own span, with its tabs, less
  * the pockets for its neighbours' tabs. A tab is the plate within the tab's outline on the far side
- * of the seam, so it carries the neighbour's border and socket slope with it.
+ * of the seam, cut flat below where the neighbour's socket slope begins.
  */
 export const platePieces = (layout: PlateLayout): PlatePiece[] => {
   const kit = kitOf(layout)
@@ -444,9 +566,12 @@ export const platePieces = (layout: PlateLayout): PlatePiece[] => {
     const column = indexAt(spans.x, isX ? before : joint.along)
     const row = indexAt(spans.y, isX ? joint.along : before)
     const female = isX ? { column: column + 1, row } : { column, row: row + 1 }
-    const outline = tabOf(joint, 0).intersect(boxOf(areaAt(female.column, female.row)))
-    add(tabs, column, row, kit.plateWithin(outline))
-    const pocket = tabOf(joint, PLAY)
+    const outline = tabOf(joint).intersect(boxOf(areaAt(female.column, female.row)))
+    // The round tab sits in a band that slopes to nothing at the top: cut flat, nothing of it
+    // is left, so it keeps the plate's shape.
+    const tab = kit.plateWithin(outline)
+    add(tabs, column, row, joint.round ? tab : flatTop(tab))
+    const pocket = pocketOf(joint)
     add(pockets, female.column, female.row, { shape: pocket, area: areaOf(pocket) })
   }
 

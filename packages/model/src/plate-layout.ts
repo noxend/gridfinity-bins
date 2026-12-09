@@ -16,8 +16,8 @@ export const PLATE_RADIUS = BASEPLATE_RADIUS
 /** Sizes and radii are set in half millimetres. */
 export const PLATE_STEP = 0.5
 /**
- * How far a joining tab reaches past its seam into the next piece: the far side of its head. A
- * piece carries tabs on every seam to its right and behind it.
+ * The farthest a joining tab reaches past its seam into the next piece: the far side of the round
+ * tab's head. A piece carries tabs on every seam to its right and behind it.
  */
 export const TAB_REACH = 3.2
 
