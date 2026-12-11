@@ -1,12 +1,21 @@
-import { draw, makeCylinder } from 'replicad'
+import { draw, makeCompound, makeCylinder } from 'replicad'
 import type { Shape3D } from 'replicad'
-import { DETENT_INSET } from './bin.ts'
-import { FLAP_UNDER_TONGUE, PLATE_THICKNESS, tongueTopOf } from './design.ts'
+import { DETENT_INSET, RIB, RIB_INSET, SLOT_HALF } from './bin.ts'
+import type { BinOptions } from './bin.ts'
 import {
+  FLAP_UNDER_TONGUE,
+  LABEL_DEPTH,
+  PLATE_THICKNESS,
+  TONGUE_INSET,
+  tongueTopOf,
+} from './design.ts'
+import {
+  cellLines,
   fuseAll,
   onEverySide,
   outlineOf,
   OVERRUN,
+  pitchOf,
   roundedRect,
   sketchXZ,
   SLOPE,
@@ -59,13 +68,104 @@ const flap = (units: number): SidePart => {
   }
 }
 
-/** Our lid, placed where it snaps onto the bin of the same size. */
-export const lid = (size: BinSize): Shape3D => {
+/** The rails reach this far under the plate, RAIL_LENGTH long, their mouth chamfered RAIL_LEAD. */
+const RAIL_DROP = 3
+const RAIL_LENGTH = 12
+const RAIL_LEAD = 0.5
+/** Rails stay this far from the ribs, the label shelf and the crossing divider. */
+const RAIL_CLEAR = 0.3
+
+/** A pair of rails along y, centred on the origin, `length` long. */
+const railPair = (units: number, length: number): Shape3D[] => {
+  const tongueTop = tongueTopOf(units)
+  const bottom = tongueTop - RAIL_DROP
+  const top = tongueTop + OVERRUN
+  const outer = SLOT_HALF + RIB
+  const section = draw([SLOT_HALF, top])
+    .lineTo([outer, top])
+    .lineTo([outer, bottom])
+    .lineTo([SLOT_HALF + RAIL_LEAD, bottom])
+    .lineTo([SLOT_HALF, bottom + RAIL_LEAD])
+    .close()
+  const rail = sketchXZ(section, length / 2).extrude(length)
+  const other = rail.clone().rotate(180, [0, 0, 0], [0, 0, 1])
+
+  return [rail, other]
+}
+
+/**
+ * Where a pair goes in each stretch of [low, high] between the crossings: its middle and its
+ * length, RAIL_LENGTH or what the stretch leaves.
+ */
+const pairsAlong = (low: number, high: number, crossings: number[]) => {
+  const gap = SLOT_HALF + RAIL_CLEAR
+  const starts = [low, ...crossings.map((at) => at + gap)]
+  const ends = [...crossings.map((at) => at - gap), high]
+
+  return starts.map((start, index) => {
+    const end = ends[index]
+    return { middle: (start + end) / 2, length: Math.min(RAIL_LENGTH, end - start) }
+  })
+}
+
+/**
+ * A pair of rails under the plate either side of each divider, in the middle of every stretch
+ * between the walls and the crossings: the slot between them is as wide as between the wall's
+ * ribs, and its mouth is chamfered so the lid finds the dividers' tops. They stay clear of the
+ * ribs and the label shelf.
+ */
+const rails = (size: BinSize, options: BinOptions): Shape3D[] => {
+  const { width, depth } = outlineOf(size)
+  const pitch = pitchOf(size)
+  const xLines = cellLines(size.nx, pitch)
+  const yLines = cellLines(size.ny, pitch)
+  const xEnd = width / 2 - RIB_INSET - RAIL_CLEAR
+  // At the rails' bottom the scoop reaches at most 0.5 from the tongue's face, short of the ribs.
+  let yEnd = depth / 2 - RIB_INSET - RAIL_CLEAR
+  if (options.label) {
+    // Short of the shelf at both ends, so the lid goes on either way round.
+    yEnd = depth / 2 - TONGUE_INSET - LABEL_DEPTH - RAIL_CLEAR
+  }
+
+  const shapes: Shape3D[] = []
+  for (const { middle, length } of pairsAlong(-yEnd, yEnd, yLines)) {
+    for (const x of xLines) {
+      const pair = railPair(size.units, length)
+      shapes.push(...pair.map((rail) => rail.translate([x, middle, 0])))
+    }
+  }
+  for (const { middle, length } of pairsAlong(-xEnd, xEnd, xLines)) {
+    for (const y of yLines) {
+      const pair = railPair(size.units, length)
+      const turned = pair.map((rail) => rail.rotate(90, [0, 0, 0], [0, 0, 1]))
+      shapes.push(...turned.map((rail) => rail.translate([middle, y, 0])))
+    }
+  }
+
+  return shapes
+}
+
+/**
+ * Our lid, placed where it snaps onto the bin of the same size. A bin that takes dividers gets
+ * rails under the lid that hold their tops.
+ */
+export const lid = (size: BinSize, options: BinOptions = {}): Shape3D => {
   const { width, depth } = outlineOf(size)
   const plateBottom = tongueTopOf(size.units)
   const w = width - 2 * PLATE_INSET
   const d = depth - 2 * PLATE_INSET
   const corner = OUTER_RADIUS - PLATE_INSET
   const plate = roundedRect(w, d, corner, plateBottom).extrude(PLATE_THICKNESS)
-  return fuseAll(plate, onEverySide(size, flap(size.units)))
+  const shape = fuseAll(plate, onEverySide(size, flap(size.units)))
+  if (!options.dividers) {
+    return shape
+  }
+
+  const held = rails(size, options)
+  if (held.length === 0) {
+    return shape
+  }
+
+  // The rails never touch each other, so they go in as one compound.
+  return shape.fuse(makeCompound(held) as Shape3D)
 }
