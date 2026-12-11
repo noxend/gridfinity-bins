@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict'
 import { before, describe, it } from 'node:test'
-import { iterTopo, makeBox, makeCompound, measureVolume, type Shape3D } from 'replicad'
-import { baseplate, bin, capPlaces, loadKernel, plateCaps } from '../src/index.ts'
-import { plateLayout, platePieces, radiusLimitOf } from '../src/index.ts'
-import type { PlateCap, PlatePiece } from '../src/index.ts'
-import { openEdges, widthsAt } from './mesh.ts'
+import { iterTopo, makeBox, measureVolume, type Shape3D } from 'replicad'
+import {
+  baseplate,
+  bin,
+  loadKernel,
+  plateLayout,
+  platePieces,
+  radiusLimitOf,
+} from '../src/index.ts'
+import type { PlatePiece } from '../src/index.ts'
+import { roundedRect } from '../src/shape.ts'
+import { openEdges, overhangArea, widthsAt } from './mesh.ts'
 
 // The socket's numbers come from gridfinity-rebuilt-openscad's gridfinity-baseplate.scad
 // profile (0.35 straight, 0.7 at 45 degrees, 1.8 straight, 2.15 at 45 degrees, top a full
@@ -93,38 +100,83 @@ describe('a baseplate', () => {
   }
 })
 
-// A 300 x 100 space on a 42 mm grid: 7 x 2 cells, a border of 3 and 8, too wide for the bed, so
-// two pieces of 4 and 3 cells, one seam at x = -147 + 4 * 42 = 21. It crosses the grid lines
-// y = -42 (the front edge), 0 and 42 (the back edge), where the caps go.
-describe('a baseplate in pieces', () => {
-  const layout = plateLayout({ width: 300, depth: 100, pitch: 42, radius: 4 }, BED)
-  const places = [
-    [21, -42],
-    [21, 0],
-    [21, 42],
-  ]
-  let pieces: PlatePiece[] = []
-  let caps: PlateCap[] = []
-  before(() => {
-    pieces = platePieces(layout)
-    caps = plateCaps(layout)
+/** Whether a small box round x, y, from just above the bed to just under the top, is all plate. */
+const spotAt = (shape: Shape3D, x: number, y: number): 'full' | 'empty' | 'part' => {
+  const spot = makeBox([x - 0.3, y - 0.3, 0.2], [x + 0.3, y + 0.3, 4.8])
+  const share = overlap(shape, spot) / measureVolume(spot.clone())
+  if (share > 0.999) {
+    return 'full'
+  }
+
+  if (share < 0.001) {
+    return 'empty'
+  }
+
+  return 'part'
+}
+
+/** Each piece moved by `offset` against the others: whether it runs into any of them. */
+const collides = (pieces: PlatePiece[], index: number, offset: [number, number, number]) => {
+  const moved = pieces[index].shape.clone().translate(offset)
+  const others = pieces.filter((_, other) => other !== index)
+  return others.some((other) => overlap(moved, other.shape) > 0)
+}
+
+const assertApart = (pieces: PlatePiece[]) => {
+  for (const [index, piece] of pieces.entries()) {
+    for (const other of pieces.slice(index + 1)) {
+      const name = `${piece.name} with ${other.name}`
+      assert.equal(overlap(piece.shape, other.shape), 0, name)
+    }
+  }
+}
+
+// 120 x 120 on a 42 mm grid: 2 x 2 cells and a border of 18, opened. One piece on the bed, so
+// every rib through the border is a plain one.
+describe('an open border', () => {
+  it('keeps a rim, a wall along the grid and a rib on each grid line, and opens the rest', () => {
+    const layout = plateLayout({ width: 120, depth: 120, pitch: 42, radius: 4 }, BED)
+    const plate = baseplate(layout)
+    const places = [
+      { name: 'rim', x: -59.4, y: -21, is: 'full' },
+      { name: 'opening', x: -51, y: -21, is: 'empty' },
+      { name: 'wall along the grid', x: -42.6, y: -21, is: 'full' },
+      { name: 'rib on the middle line', x: -51, y: 0, is: 'full' },
+      { name: 'front opening', x: -21, y: -51, is: 'empty' },
+    ]
+    for (const place of places) {
+      assert.equal(spotAt(plate, place.x, place.y), place.is, place.name)
+    }
   })
 
-  const capAt = (side: string, x: number, y: number, turn: number): Shape3D => {
-    const cap = caps.find((each) => each.side === side)
-    assert.ok(cap !== undefined, side)
-    const turned = cap.shape.clone().rotate(turn, [0, 0, 0], [0, 0, 1])
-    return turned.translate([x, y, 0])
-  }
+  // A rounder corner than the standard 4: the rim follows the round, as thick there as along the
+  // sides.
+  it('keeps the rim whole all round, the round corners too', () => {
+    const layout = plateLayout({ width: 120, depth: 120, pitch: 42, radius: 20 }, BED)
+    const outline = roundedRect(120, 120, 20, -1).extrude(7) as Shape3D
+    const inside = roundedRect(119, 119, 19.5, -2).extrude(9) as Shape3D
+    const skin = outline.cut(inside).intersect(makeBox([-61, -61, 0], [61, 61, 5]))
+    const kept = overlap(baseplate(layout), skin)
+    const all = measureVolume(skin)
+    assert.ok(Math.abs(kept - all) < 0.001, `${kept} of ${all}`)
+  })
 
-  /** The three caps in their places, the back one turned to have the border behind it. */
-  const placedCaps = (): Shape3D[] => {
-    return [capAt('front', 21, -42, 0), capAt('inner', 21, 0, 0), capAt('front', 21, 42, 180)]
-  }
+  // 94 x 94: a border of 5 leaves an opening of 2.6 between rim and wall, too narrow to print.
+  it('stays solid when the opening would be under 3 mm', () => {
+    const layout = plateLayout({ width: 94, depth: 94, pitch: 42, radius: 4 }, BED)
+    assert.equal(spotAt(baseplate(layout), -44.5, -21), 'full')
+  })
+})
 
-  const touches = (shape: Shape3D): boolean => {
-    return pieces.some((piece) => overlap(piece.shape, shape) > 0)
-  }
+// A 300 x 100 space on a 42 mm grid: 7 x 2 cells, a border of 3 at the sides and 8 front and
+// back, too wide for the bed, so two pieces of 4 and 3 cells and one seam at
+// x = -147 + 4 * 42 = 21. The front and back border is opened, the sides stay solid.
+describe('a baseplate in pieces', () => {
+  const layout = plateLayout({ width: 300, depth: 100, pitch: 42, radius: 4 }, BED)
+  let pieces: PlatePiece[] = []
+  before(() => {
+    pieces = platePieces(layout)
+  })
 
   it('is cut on the cell line into pieces within the bed', () => {
     assert.deepEqual(
@@ -133,102 +185,148 @@ describe('a baseplate in pieces', () => {
     )
     const spans = pieces.map((piece) => {
       const [low, high] = piece.shape.boundingBox.bounds
-      return [low[0], high[0], high[0] - low[0], high[1] - low[1]].map((v) => v.toFixed(2))
+      return [low[1], high[1]].map((v) => v.toFixed(2))
     })
     assert.deepEqual(spans, [
-      ['-150.00', '21.00', '171.00', '100.00'],
-      ['21.00', '150.00', '129.00', '100.00'],
+      ['-50.00', '50.00'],
+      ['-50.00', '50.00'],
     ])
-    assert.deepEqual(
-      capPlaces(layout).map((place) => [place.x, place.y]),
-      places,
-    )
-  })
-
-  it('makes every piece and cap one closed solid, the pieces apart from each other', () => {
-    for (const shape of [...pieces.map((piece) => piece.shape), ...caps.map((c) => c.shape)]) {
-      assert.equal(solidsIn(shape), 1)
-      assert.equal(openEdges(shape), 0)
-    }
-    assert.equal(overlap(pieces[0].shape, pieces[1].shape), 0)
-    assert.deepEqual(
-      caps.map((cap) => [cap.side, cap.count]),
-      [
-        ['front', 2],
-        ['inner', 1],
-      ],
-    )
-  })
-
-  // The ribs are thinner under a cap, not cut away: the frame runs on under it.
-  it('keeps a rib under each cap, with no hole', () => {
-    for (const [x, y] of places) {
-      for (const [dx, dy] of [
-        [0, 0],
-        [10, 0],
-        [-10, 0],
-        [0, 10],
-        [0, -10],
-      ]) {
-        const spot = makeBox([x + dx - 0.5, y + dy - 0.5, 0], [x + dx + 0.5, y + dy + 0.5, 2])
-        const below = pieces.reduce((sum, piece) => sum + overlap(piece.shape, spot), 0)
-        const uncut = overlap(baseplate(layout), spot)
-        assert.ok(Math.abs(below - uncut) < 0.001, `${x + dx}, ${y + dy}: ${below} of ${uncut}`)
-      }
+    for (const piece of pieces) {
+      assert.ok(piece.shape.boundingBox.width <= BED, `${piece.name} fits the bed`)
     }
   })
 
-  // A bin seats on the frame's top: with the caps on, the frame is whole again up to its top.
-  it('takes a cap pressed on from above, with 0.15 of play, flush with the frame', () => {
-    // Within the play either way, and lifted off the way it went on.
-    const offsets = [
-      [0.1, 0, 0],
-      [-0.1, 0, 0],
-      [0, 0.1, 0],
-      [0, -0.1, 0],
-      [0, 0, 1],
-      [0, 0, 3],
-    ]
-    for (const cap of placedCaps()) {
-      assert.equal(touches(cap), false, 'in place')
-      for (const [dx, dy, dz] of offsets) {
-        const moved = cap.clone().translate([dx, dy, dz])
-        assert.equal(touches(moved), false, `moved ${dx}, ${dy}, ${dz}`)
-      }
+  it('makes every piece one closed solid, apart from the others', () => {
+    for (const piece of pieces) {
+      assert.equal(solidsIn(piece.shape), 1, piece.name)
+      assert.equal(openEdges(piece.shape), 0, piece.name)
     }
-    // Round each cap, the pieces and caps fill the uncut frame but for the play: measured 93 to
-    // 96%.
-    const whole = baseplate(layout)
-    for (const [x, y] of places) {
-      const round = makeBox([x - 12, y - 12, 0], [x + 12, y + 12, 5.1])
-      const kept = [...pieces.map((piece) => piece.shape), ...placedCaps()]
-      const filled = kept.reduce((sum, shape) => sum + overlap(shape, round), 0)
-      const uncut = overlap(whole, round)
-      assert.ok(filled > 0.9 * uncut, `round ${x}, ${y}: ${filled} of ${uncut}`)
-    }
-    for (const cap of caps) {
-      const height = cap.shape.boundingBox.depth
-      assert.ok(Math.abs(height - 5) <= TOLERANCE, `${cap.side} cap ${height} tall`)
-    }
+    assertApart(pieces)
   })
 
+  // The pocket is 0.22 larger than the tab on every side; its sides at 30 degrees let it pull
+  // 0.22 / sin 30 = 0.44 and slide 0.25 before it runs into the pocket.
   it('locks the pieces against pulling apart and sliding along the seam', () => {
-    const [left, right] = pieces
-    const caps = makeCompound(placedCaps()) as Shape3D
-    assert.equal(overlap(right.shape, caps) + overlap(left.shape, caps), 0)
     for (const offset of [
       [-0.5, 0, 0],
       [0, 0.3, 0],
       [0, -0.3, 0],
     ] as const) {
-      const moved = left.shape.clone().translate([...offset])
-      assert.ok(overlap(moved, caps) > 0, `left piece moved ${offset.join(', ')}`)
+      assert.ok(collides(pieces, 0, [...offset]), `A1 moved ${offset.join(', ')}`)
+    }
+  })
+
+  // The front border runs from the plate's edge at -50 to the wall along the grid at -43.2.
+  it('joins the seam within the open border too, on its own', () => {
+    const border = makeBox([-150, -51, -1], [150, -43.2, 6])
+    const front = pieces.map((piece) => {
+      return { ...piece, shape: piece.shape.clone().intersect(border.clone()) }
+    })
+    assert.ok(collides(front, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
+  })
+
+  it('has no face pointing down more steeply than 45 degrees', () => {
+    for (const piece of pieces) {
+      assert.ok(overhangArea(piece.shape) < 0.01, piece.name)
     }
   })
 })
 
+// The coupon that was printed: 120 x 120, 2 x 2 cells and a border of 18, in four pieces on a
+// 70 mm bed. The seams cross in the middle, where no tab goes, so each seam holds by the tabs on
+// its bars through the border.
+describe('the printed coupon', () => {
+  const layout = plateLayout({ width: 120, depth: 120, pitch: 42, radius: 4 }, 70)
+  let pieces: PlatePiece[] = []
+  before(() => {
+    pieces = platePieces(layout)
+  })
+
+  it('is four closed solids, apart from each other, with no overhang', () => {
+    assert.deepEqual(
+      pieces.map((piece) => piece.name),
+      ['A1', 'B1', 'A2', 'B2'],
+    )
+    for (const piece of pieces) {
+      assert.equal(solidsIn(piece.shape), 1, piece.name)
+      assert.ok(overhangArea(piece.shape) < 0.01, piece.name)
+    }
+    assertApart(pieces)
+  })
+
+  it('locks each piece to both its neighbours', () => {
+    assert.ok(collides(pieces, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
+    assert.ok(collides(pieces, 0, [0, -0.5, 0]), 'A1 pulled off A2')
+    assert.ok(collides(pieces, 3, [0.5, 0, 0]), 'B2 pulled off A2')
+    assert.ok(collides(pieces, 3, [0, 0.5, 0]), 'B2 pulled off B1')
+  })
+})
+
+// A seam that runs out to the plate's edge through no border, or a narrow one: the pockets stay
+// inside, and the plate's outside is as whole as if it were not cut.
+describe('a seam out to a narrow border', () => {
+  for (const [width, depth] of [
+    [336, 84],
+    [338, 86],
+  ]) {
+    it(`keeps the outside whole on a ${width} x ${depth} plate`, () => {
+      const layout = plateLayout({ width, depth, pitch: 42, radius: 4 }, BED)
+      const pieces = platePieces(layout)
+      const outline = roundedRect(width, depth, 4, -1).extrude(7) as Shape3D
+      const inside = roundedRect(width - 0.6, depth - 0.6, 3.7, -2).extrude(9) as Shape3D
+      const skin = outline.cut(inside)
+      const kept = pieces.reduce((sum, piece) => sum + overlap(piece.shape, skin), 0)
+      const uncut = overlap(baseplate(layout), skin)
+      assert.ok(Math.abs(kept - uncut) < 0.001, `${kept} of ${uncut}`)
+      assert.ok(collides(pieces, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
+    })
+  }
+})
+
+// 130 x 90: 3 x 2 cells, a closed border of 3 front and back, cut after the second column on a
+// 90 mm bed. The seam crosses one inner rib and the grid's front and back edges.
+it('holds by each tab of a seam on its own, at the grid edge under a closed border too', () => {
+  const layout = plateLayout({ width: 130, depth: 90, pitch: 42, radius: 4 }, 90)
+  const pieces = platePieces(layout)
+  assert.equal(pieces.length, 2)
+  for (const [y0, y1] of [
+    [-46, -38],
+    [-4, 4],
+    [38, 46],
+  ]) {
+    const band = makeBox([-70, y0, -1], [70, y1, 6])
+    const within = pieces.map((piece) => {
+      return { ...piece, shape: piece.shape.clone().intersect(band.clone()) }
+    })
+    assert.ok(collides(within, 0, [-0.5, 0, 0]), `A1 pulled off B1 between y ${y0} and ${y1}`)
+  }
+})
+
+// 300 x 42: one row of cells and no border. The seam meets no grid line but the plate's edges,
+// and the band there is too narrow for a full wall round a pocket; the pieces are joined anyway.
+it('joins a plate one cell deep with no border', () => {
+  const layout = plateLayout({ width: 300, depth: 42, pitch: 42, radius: 4 }, BED)
+  const pieces = platePieces(layout)
+  assert.equal(pieces.length, 2)
+  assertApart(pieces)
+  assert.ok(collides(pieces, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
+  assert.ok(collides(pieces, 0, [0, 0.3, 0]), 'A1 slid along the seam')
+})
+
+// 510 x 100: 12 x 2 cells and a border of 3 at the sides. Six cells and the border are 255 mm, but
+// the left piece's tabs reach 3.2 past the seam, so six cells and their tabs do not fit.
+it('keeps a piece within the bed with its tabs', () => {
+  const layout = plateLayout({ width: 510, depth: 100, pitch: 42, radius: 4 }, BED)
+  for (const piece of platePieces(layout)) {
+    assert.ok(
+      piece.shape.boundingBox.width <= BED,
+      `${piece.name} ${piece.shape.boundingBox.width}`,
+    )
+  }
+})
+
 describe('a baseplate in four pieces', () => {
-  it('keeps every piece within the bed, joined on both seams and where they cross', () => {
+  it('keeps every piece within the bed, each one solid, none in another', () => {
     const layout = plateLayout({ width: 300, depth: 300, pitch: 42, radius: 4 }, BED)
     const pieces = platePieces(layout)
     assert.deepEqual(
@@ -240,78 +338,6 @@ describe('a baseplate in four pieces', () => {
       assert.ok(box.width <= BED && box.height <= BED, `${piece.name} fits the bed`)
       assert.equal(solidsIn(piece.shape), 1, piece.name)
     }
-    // Eight grid lines cross each seam, one of them the other seam: 8 + 8 - 1.
-    assert.equal(capPlaces(layout).length, 15)
-  })
-})
-
-describe('edge caps on a plate with a different border at the sides', () => {
-  const kinds = (width: number, depth: number) => {
-    const layout = plateLayout({ width, depth, pitch: 42, radius: 4 }, BED)
-    return plateCaps(layout).map((cap) => [cap.side, cap.count])
-  }
-
-  // A cap reaches 12 past the grid's edge: borders of 14 and 15 are both solid that far, 3 and
-  // 14 are not.
-  it('makes one edge cap only when both borders reach past the cap', () => {
-    assert.deepEqual(kinds(322, 282), [
-      ['front', 4],
-      ['inner', 10],
-    ])
-    assert.deepEqual(kinds(300, 280), [
-      ['left', 2],
-      ['inner', 10],
-      ['front', 2],
-    ])
-  })
-
-  // A border of 12.25 front and back: a square of 12 would leave a strip 0.25 thick at the edge.
-  it('leaves no strip too thin to print between an edge cap and the plate edge', () => {
-    const layout = plateLayout({ width: 300, depth: 108.5, pitch: 42, radius: 4 }, BED)
-    const pieces = platePieces(layout).map((piece) => piece.shape)
-    // Either side of the core, which runs on to the edge.
-    for (const [x0, x1] of [
-      [10, 20],
-      [22, 32],
-    ]) {
-      const strip = makeBox([x0, -54.25, -1], [x1, -54, 6])
-      assert.equal(
-        pieces.reduce((sum, piece) => sum + overlap(piece, strip), 0),
-        0,
-      )
-    }
-    const front = plateCaps(layout).find((cap) => cap.side === 'front')
-    assert.ok(front !== undefined)
-    const cap = front.shape.clone().translate([21, -42, 0])
-    assert.equal(solidsIn(cap), 1)
-    assert.ok(
-      pieces.every((piece) => overlap(piece, cap) === 0),
-      'in place',
-    )
-    const round = makeBox([9, -55, 0], [33, -30, 5.1])
-    const filled = [...pieces, cap].reduce((sum, shape) => sum + overlap(shape, round), 0)
-    const uncut = overlap(baseplate(layout), round)
-    assert.ok(filled > 0.9 * uncut, `${filled} of ${uncut}`)
-  })
-
-  // No border at the sides, 14 front and back: the side cap is cut off at the plate's edge.
-  it('fits a side cap at the left edge', () => {
-    const layout = plateLayout({ width: 294, depth: 280, pitch: 42, radius: 4 }, BED)
-    const caps = plateCaps(layout)
-    const pieces = platePieces(layout).map((piece) => piece.shape)
-    const place = capPlaces(layout).find((each) => each.side === 'left')
-    const side = caps.find((cap) => cap.side === 'left')
-    assert.ok(place !== undefined && side !== undefined)
-    const turned = side.shape.clone().rotate(-90, [0, 0, 0], [0, 0, 1])
-    const cap = turned.translate([place.x, place.y, 0])
-    assert.equal(solidsIn(cap), 1)
-    assert.ok(
-      pieces.every((piece) => overlap(piece, cap) === 0),
-      'in place',
-    )
-    const round = makeBox([place.x, place.y - 12, 0], [place.x + 12, place.y + 12, 5.1])
-    const filled = [...pieces, cap].reduce((sum, shape) => sum + overlap(shape, round), 0)
-    const uncut = overlap(baseplate(layout), round)
-    assert.ok(filled > 0.9 * uncut, `${filled} of ${uncut}`)
+    assertApart(pieces)
   })
 })

@@ -82,3 +82,24 @@ export const openEdges = (shape: Shape3D): number => {
   }
   return [...counts.values()].filter((count) => count !== 2).length
 }
+
+/**
+ * The area of the faces above the bed that point down more steeply than 45 degrees: what a printer
+ * would have to bridge or hold up.
+ */
+export const overhangArea = (shape: Shape3D): number => {
+  let area = 0
+  for (const [a, b, c] of triangles(shape)) {
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+    const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    const length = Math.hypot(...normal)
+    const height = (a[2] + b[2] + c[2]) / 3
+    const isSteep = length > 0 && normal[2] / length < -Math.SQRT1_2 + 0.01
+    if (isSteep && height > 0.05) {
+      area += length / 2
+    }
+  }
+
+  return area
+}

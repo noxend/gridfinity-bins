@@ -1,7 +1,7 @@
 import { BASEPLATE_RADIUS } from './standard.ts'
 
 /**
- * Where a baseplate's cells, cuts and caps go, without its geometry, so the page can say what a
+ * Where a baseplate's cells and cuts go, without its geometry, so the page can say what a
  * space gives before anything is built. The plate is centred on the origin.
  */
 
@@ -15,6 +15,11 @@ export const PLATE_AREA = 490_000
 export const PLATE_RADIUS = BASEPLATE_RADIUS
 /** Sizes and radii are set in half millimetres. */
 export const PLATE_STEP = 0.5
+/**
+ * The farthest a joining tab reaches past its seam into the next piece: the far side of the round
+ * tab's head. A piece carries tabs on every seam to its right and behind it.
+ */
+export const TAB_REACH = 3.2
 
 export type PlateSpace = {
   /** The plate's outside, in mm. */
@@ -42,8 +47,8 @@ const maxRadiusOf = (border: number): number => {
 }
 
 /**
- * Cells per piece along one side: the fewest pieces within the bed, as even as can be, the
- * smaller ones at the ends, which also carry the border.
+ * Cells per piece along one side: the fewest pieces within the bed, tabs included, as even as
+ * can be, the smaller ones at the ends, which also carry the border.
  */
 const splitCells = (cells: number, pitch: number, border: number, bed: number): number[] => {
   for (let count = 1; count <= cells; count++) {
@@ -59,7 +64,8 @@ const splitCells = (cells: number, pitch: number, border: number, bed: number): 
     }
     const widths = sizes.map((size, index) => {
       const ends = (index === 0 ? 1 : 0) + (index === count - 1 ? 1 : 0)
-      return size * pitch + ends * border
+      const tabs = index < count - 1 ? TAB_REACH : 0
+      return size * pitch + ends * border + tabs
     })
     if (widths.every((width) => width <= bed)) {
       return sizes
@@ -121,48 +127,4 @@ const cutLines = (sizes: number[]): number[] => {
 /** The cut lines between pieces, as coordinates. */
 export const cutsOf = (sizes: number[], start: number, pitch: number): number[] => {
   return cutLines(sizes).map((line) => start + line * pitch)
-}
-
-/**
- * Where the caps go: one at every grid intersection a seam runs through, out to the grid's
- * edge. `side` names the edge of the grid one at the edge stands on.
- */
-export type CapSide = 'inner' | 'front' | 'back' | 'left' | 'right'
-export type CapPlace = { x: number; y: number; side: CapSide }
-
-const sideOf = (ix: number, iy: number, layout: PlateLayout): CapSide => {
-  if (iy === 0) {
-    return 'front'
-  }
-  if (iy === layout.ny) {
-    return 'back'
-  }
-  if (ix === 0) {
-    return 'left'
-  }
-  if (ix === layout.nx) {
-    return 'right'
-  }
-  return 'inner'
-}
-
-export const capPlaces = (layout: PlateLayout): CapPlace[] => {
-  const start = gridStart(layout)
-  const columns = cutLines(layout.columns)
-  const rows = cutLines(layout.rows)
-  const places: CapPlace[] = []
-  for (let ix = 0; ix <= layout.nx; ix++) {
-    for (let iy = 0; iy <= layout.ny; iy++) {
-      if (columns.includes(ix) || rows.includes(iy)) {
-        const x = start.x + ix * layout.pitch
-        const y = start.y + iy * layout.pitch
-        places.push({ x, y, side: sideOf(ix, iy, layout) })
-      }
-    }
-  }
-  return places
-}
-
-export const capCountOf = (layout: PlateLayout): number => {
-  return capPlaces(layout).length
 }
