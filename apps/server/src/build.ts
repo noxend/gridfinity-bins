@@ -255,7 +255,7 @@ const binParts = (config: BinConfig): Kind[] => {
     { stem: 'bin', name: `Bin ${nameOf(config)}`, count: 1, shape: bin(size, options) },
   ]
   if (config.lid) {
-    const shape = lid(size).rotate(180, [0, 0, 0], [1, 0, 0])
+    const shape = lid(size, options).rotate(180, [0, 0, 0], [1, 0, 0])
     kinds.push({ stem: 'lid', name: `Lid ${config.nx}x${config.ny}`, count: 1, shape })
   }
   const grid = config.frame ? frame(size) : null
