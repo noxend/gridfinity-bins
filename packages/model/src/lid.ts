@@ -68,11 +68,7 @@ const flap = (units: number): SidePart => {
   }
 }
 
-/**
- * A pair of rails under the plate either side of each divider, in the middle of every stretch
- * between the walls and the crossings: the slot between them is as wide as between the wall's
- * ribs, and its mouth is chamfered so the lid finds the dividers' tops.
- */
+/** The rails reach this far under the plate, RAIL_LENGTH long, their mouth chamfered RAIL_LEAD. */
 const RAIL_DROP = 3
 const RAIL_LENGTH = 12
 const RAIL_LEAD = 0.5
@@ -103,30 +99,32 @@ const railPair = (units: number, length: number): Shape3D[] => {
  */
 const pairsAlong = (low: number, high: number, crossings: number[]) => {
   const gap = SLOT_HALF + RAIL_CLEAR
-  const ends = [low, ...crossings.flatMap((at) => [at - gap, at + gap]), high]
-  const pairs: { middle: number; length: number }[] = []
-  for (let index = 0; index < ends.length; index += 2) {
-    const room = ends[index + 1] - ends[index]
-    const middle = (ends[index] + ends[index + 1]) / 2
-    pairs.push({ middle, length: Math.min(RAIL_LENGTH, room) })
-  }
+  const starts = [low, ...crossings.map((at) => at + gap)]
+  const ends = [...crossings.map((at) => at - gap), high]
 
-  return pairs
+  return starts.map((start, index) => {
+    const end = ends[index]
+    return { middle: (start + end) / 2, length: Math.min(RAIL_LENGTH, end - start) }
+  })
 }
 
-/** The rails for every divider the bin takes, clear of the ribs and the label shelf. */
+/**
+ * A pair of rails under the plate either side of each divider, in the middle of every stretch
+ * between the walls and the crossings: the slot between them is as wide as between the wall's
+ * ribs, and its mouth is chamfered so the lid finds the dividers' tops. They stay clear of the
+ * ribs and the label shelf.
+ */
 const rails = (size: BinSize, options: BinOptions): Shape3D[] => {
   const { width, depth } = outlineOf(size)
   const pitch = pitchOf(size)
   const xLines = cellLines(size.nx, pitch)
   const yLines = cellLines(size.ny, pitch)
   const xEnd = width / 2 - RIB_INSET - RAIL_CLEAR
-  const tongueFace = depth / 2 - TONGUE_INSET
   // At the rails' bottom the scoop reaches at most 0.5 from the tongue's face, short of the ribs.
-  // With a label shelf the rails keep clear of it at both ends, so the lid goes on either way.
   let yEnd = depth / 2 - RIB_INSET - RAIL_CLEAR
   if (options.label) {
-    yEnd = tongueFace - LABEL_DEPTH - RAIL_CLEAR
+    // Short of the shelf at both ends, so the lid goes on either way round.
+    yEnd = depth / 2 - TONGUE_INSET - LABEL_DEPTH - RAIL_CLEAR
   }
 
   const shapes: Shape3D[] = []
