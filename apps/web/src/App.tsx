@@ -40,6 +40,7 @@ const DEFAULT_PLATE: PlateConfig = {
   depth: 200,
   radius: PLATE_RADIUS,
   pitch: GRID,
+  springs: false,
 }
 
 const QUERY = queryParsers(DEFAULT_CONFIG, DEFAULT_PLATE)

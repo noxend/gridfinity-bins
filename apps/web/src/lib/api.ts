@@ -19,6 +19,8 @@ export type PlateConfig = {
   depth: number
   radius: number
   pitch: number
+  /** Springs along the open borders; the width and depth are then the space's inside. */
+  springs: boolean
 }
 
 export type Mode = 'bin' | 'baseplate'

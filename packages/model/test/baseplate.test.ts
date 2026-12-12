@@ -4,11 +4,15 @@ import { iterTopo, makeBox, measureVolume, type Shape3D } from 'replicad'
 import {
   baseplate,
   bin,
+  clipInPlace,
+  clipSpots,
   loadKernel,
+  plateClip,
   plateLayout,
   platePieces,
   radiusLimitOf,
 } from '../src/index.ts'
+import { springGaps } from '../src/plate-layout.ts'
 import type { PlatePiece } from '../src/index.ts'
 import { roundedRect } from '../src/shape.ts'
 import { openEdges, overhangArea, widthsAt } from './mesh.ts'
@@ -168,14 +172,24 @@ describe('an open border', () => {
   })
 })
 
+/** The pieces with their clips pressed on. */
+const withClips = (pieces: PlatePiece[], clips: Shape3D[]): PlatePiece[] => {
+  const extra = clips.map((shape, index) => {
+    return { name: `clip ${index}`, column: -1, row: -1, shape }
+  })
+  return [...pieces, ...extra]
+}
+
 // A 300 x 100 space on a 42 mm grid: 7 x 2 cells, a border of 3 at the sides and 8 front and
 // back, too wide for the bed, so two pieces of 4 and 3 cells and one seam at
-// x = -147 + 4 * 42 = 21. The front and back border is opened, the sides stay solid.
+// x = -147 + 4 * 42 = 21, through two cells, centred at y -21 and 21.
 describe('a baseplate in pieces', () => {
   const layout = plateLayout({ width: 300, depth: 100, pitch: 42, radius: 4 }, BED)
   let pieces: PlatePiece[] = []
+  let clips: Shape3D[] = []
   before(() => {
     pieces = platePieces(layout)
+    clips = clipSpots(layout).map(clipInPlace)
   })
 
   it('is cut on the cell line into pieces within the bed', () => {
@@ -185,85 +199,68 @@ describe('a baseplate in pieces', () => {
     )
     const spans = pieces.map((piece) => {
       const [low, high] = piece.shape.boundingBox.bounds
-      return [low[1], high[1]].map((v) => v.toFixed(2))
+      return [low[0], high[0], low[1], high[1]].map((v) => v.toFixed(2))
     })
     assert.deepEqual(spans, [
-      ['-50.00', '50.00'],
-      ['-50.00', '50.00'],
+      ['-150.00', '21.00', '-50.00', '50.00'],
+      ['21.00', '150.00', '-50.00', '50.00'],
     ])
-    for (const piece of pieces) {
-      assert.ok(piece.shape.boundingBox.width <= BED, `${piece.name} fits the bed`)
-    }
   })
 
-  it('makes every piece one closed solid, apart from the others', () => {
+  it('makes every piece one closed solid, apart from the others, with no overhang', () => {
     for (const piece of pieces) {
       assert.equal(solidsIn(piece.shape), 1, piece.name)
       assert.equal(openEdges(piece.shape), 0, piece.name)
+      assert.ok(overhangArea(piece.shape) < 0.01, piece.name)
     }
     assertApart(pieces)
   })
 
-  // The pocket is 0.22 larger than the tab on every side; its sides at 30 degrees let it pull
-  // 0.22 / sin 30 = 0.44 and slide 0.25 before it runs into the pocket.
-  it('locks the pieces against pulling apart and sliding along the seam', () => {
-    for (const offset of [
-      [-0.5, 0, 0],
-      [0, 0.3, 0],
-      [0, -0.3, 0],
-    ] as const) {
-      assert.ok(collides(pieces, 0, [...offset]), `A1 moved ${offset.join(', ')}`)
-    }
-  })
-
-  // The front border runs from the plate's edge at -50 to the wall along the grid at -43.2.
-  it('joins the seam within the open border too, on its own', () => {
-    const border = makeBox([-150, -51, -1], [150, -43.2, 6])
-    const front = pieces.map((piece) => {
-      return { ...piece, shape: piece.shape.clone().intersect(border.clone()) }
+  it('takes a clip mid-cell on each cell of the seam, clear of both pieces', () => {
+    const middles = clips.map((clip) => {
+      const [low, high] = clip.boundingBox.bounds
+      return [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2].map((v) => v.toFixed(2))
     })
-    assert.ok(collides(front, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
+    assert.deepEqual(middles, [
+      ['21.00', '-21.00'],
+      ['21.00', '21.00'],
+    ])
+    assertApart(withClips(pieces, clips))
   })
 
-  it('has no face pointing down more steeply than 45 degrees', () => {
-    for (const piece of pieces) {
-      assert.ok(overhangArea(piece.shape) < 0.01, piece.name)
+  it('is held together by the clips against pulling apart', () => {
+    const held = withClips(pieces, clips)
+    assert.ok(collides(held, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
+    assert.ok(collides(held, 1, [0.5, 0, 0]), 'B1 pulled off A1')
+    assert.ok(!collides(pieces, 0, [-0.5, 0, 0]), 'without clips the pieces come apart')
+  })
+
+  // A 2 x 2 bin over the seam: its cells' lines at x -21, 21 and 63, y -42, 0 and 42.
+  it('seats a bin over the seam on the ridges, clips and all', () => {
+    const plate = withClips(pieces, clips)
+    const seated = bin({ nx: 2, ny: 2, units: 3 }).translate([21, 0, SEAT])
+    for (const part of plate) {
+      assert.equal(overlap(part.shape, seated), 0, part.name)
     }
+
+    const lower = bin({ nx: 2, ny: 2, units: 3 }).translate([21, 0, SEAT - 0.3])
+    const touched = plate.some((part) => overlap(part.shape, lower) > 0)
+    assert.ok(touched, 'it stands within 0.3 of where it touches')
   })
 })
 
-// The coupon that was printed: 120 x 120, 2 x 2 cells and a border of 18, in four pieces on a
-// 70 mm bed. The seams cross in the middle, where no tab goes, so each seam holds by the tabs on
-// its bars through the border.
-describe('the printed coupon', () => {
-  const layout = plateLayout({ width: 120, depth: 120, pitch: 42, radius: 4 }, 70)
-  let pieces: PlatePiece[] = []
-  before(() => {
-    pieces = platePieces(layout)
-  })
-
-  it('is four closed solids, apart from each other, with no overhang', () => {
-    assert.deepEqual(
-      pieces.map((piece) => piece.name),
-      ['A1', 'B1', 'A2', 'B2'],
-    )
-    for (const piece of pieces) {
-      assert.equal(solidsIn(piece.shape), 1, piece.name)
-      assert.ok(overhangArea(piece.shape) < 0.01, piece.name)
-    }
-    assertApart(pieces)
-  })
-
-  it('locks each piece to both its neighbours', () => {
-    assert.ok(collides(pieces, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
-    assert.ok(collides(pieces, 0, [0, -0.5, 0]), 'A1 pulled off A2')
-    assert.ok(collides(pieces, 3, [0.5, 0, 0]), 'B2 pulled off A2')
-    assert.ok(collides(pieces, 3, [0, 0.5, 0]), 'B2 pulled off B1')
+describe('a clip', () => {
+  it('prints standing on an end, one solid, with no overhang', () => {
+    const clip = plateClip()
+    assert.equal(solidsIn(clip), 1)
+    assert.equal(openEdges(clip), 0)
+    assert.ok(Math.abs(clip.boundingBox.bounds[0][2]) < 1e-6, 'on the bed')
+    assert.ok(overhangArea(clip) < 0.01)
   })
 })
 
-// A seam that runs out to the plate's edge through no border, or a narrow one: the pockets stay
-// inside, and the plate's outside is as whole as if it were not cut.
+// A seam that runs out to the plate's edge through no border, or a narrow one: the plate's outside
+// is as whole as if it were not cut.
 describe('a seam out to a narrow border', () => {
   for (const [width, depth] of [
     [336, 84],
@@ -278,44 +275,12 @@ describe('a seam out to a narrow border', () => {
       const kept = pieces.reduce((sum, piece) => sum + overlap(piece.shape, skin), 0)
       const uncut = overlap(baseplate(layout), skin)
       assert.ok(Math.abs(kept - uncut) < 0.001, `${kept} of ${uncut}`)
-      assert.ok(collides(pieces, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
     })
   }
 })
 
-// 130 x 90: 3 x 2 cells, a closed border of 3 front and back, cut after the second column on a
-// 90 mm bed. The seam crosses one inner rib and the grid's front and back edges.
-it('holds by each tab of a seam on its own, at the grid edge under a closed border too', () => {
-  const layout = plateLayout({ width: 130, depth: 90, pitch: 42, radius: 4 }, 90)
-  const pieces = platePieces(layout)
-  assert.equal(pieces.length, 2)
-  for (const [y0, y1] of [
-    [-46, -38],
-    [-4, 4],
-    [38, 46],
-  ]) {
-    const band = makeBox([-70, y0, -1], [70, y1, 6])
-    const within = pieces.map((piece) => {
-      return { ...piece, shape: piece.shape.clone().intersect(band.clone()) }
-    })
-    assert.ok(collides(within, 0, [-0.5, 0, 0]), `A1 pulled off B1 between y ${y0} and ${y1}`)
-  }
-})
-
-// 300 x 42: one row of cells and no border. The seam meets no grid line but the plate's edges,
-// and the band there is too narrow for a full wall round a pocket; the pieces are joined anyway.
-it('joins a plate one cell deep with no border', () => {
-  const layout = plateLayout({ width: 300, depth: 42, pitch: 42, radius: 4 }, BED)
-  const pieces = platePieces(layout)
-  assert.equal(pieces.length, 2)
-  assertApart(pieces)
-  assert.ok(collides(pieces, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
-  assert.ok(collides(pieces, 0, [0, 0.3, 0]), 'A1 slid along the seam')
-})
-
-// 510 x 100: 12 x 2 cells and a border of 3 at the sides. Six cells and the border are 255 mm, but
-// the left piece's tabs reach 3.2 past the seam, so six cells and their tabs do not fit.
-it('keeps a piece within the bed with its tabs', () => {
+// 510 x 100: 12 x 2 cells and a border of 3 at the sides, in pieces of 4 cells.
+it('keeps every piece within the bed', () => {
   const layout = plateLayout({ width: 510, depth: 100, pitch: 42, radius: 4 }, BED)
   for (const piece of platePieces(layout)) {
     assert.ok(
@@ -325,8 +290,10 @@ it('keeps a piece within the bed with its tabs', () => {
   }
 })
 
+// 300 x 300: 7 x 7 cells in four pieces, the seams crossing at x 21, y 21; a clip on each of the
+// seven cells along each seam, none where they cross.
 describe('a baseplate in four pieces', () => {
-  it('keeps every piece within the bed, each one solid, none in another', () => {
+  it('keeps every piece within the bed, each one solid, none in another or in a clip', () => {
     const layout = plateLayout({ width: 300, depth: 300, pitch: 42, radius: 4 }, BED)
     const pieces = platePieces(layout)
     assert.deepEqual(
@@ -338,6 +305,84 @@ describe('a baseplate in four pieces', () => {
       assert.ok(box.width <= BED && box.height <= BED, `${piece.name} fits the bed`)
       assert.equal(solidsIn(piece.shape), 1, piece.name)
     }
-    assertApart(pieces)
+
+    const clips = clipSpots(layout).map(clipInPlace)
+    assert.equal(clips.length, 14)
+    const held = withClips(pieces, clips)
+    assertApart(held)
+    assert.ok(collides(held, 0, [-0.5, 0, 0]), 'A1 pulled off B1')
+    assert.ok(collides(held, 0, [0, -0.5, 0]), 'A1 pulled off A2')
   })
+})
+
+/** The plate's material in a box, as a share of the box. */
+const shareIn = (shape: Shape3D, low: [number, number, number], high: [number, number, number]) => {
+  const box = makeBox(low, high)
+  return overlap(shape, box) / measureVolume(box.clone())
+}
+
+// 100 x 58 with springs: a 99 x 57 plate, 2 x 1 cells and an open border of 7.5 all round. The
+// ribs on the grid lines at x -42, 0, 42 and y -21, 21 leave a gap of 40 between each two.
+describe('a baseplate with springs', () => {
+  const layout = plateLayout({ width: 100, depth: 58, pitch: 42, radius: 4, springs: true }, BED)
+  let plate: Shape3D
+  before(() => {
+    plate = baseplate(layout)
+  })
+
+  it('is 0.5 in from the space and its springs 0.75 past it', () => {
+    assert.equal(layout.width, 99)
+    assert.equal(layout.depth, 57)
+    assert.ok(Math.abs(plate.boundingBox.width - 101.5) < 0.01, `${plate.boundingBox.width}`)
+    assert.ok(Math.abs(plate.boundingBox.height - 59.5) < 0.01, `${plate.boundingBox.height}`)
+    assert.equal(solidsIn(plate), 1)
+    assert.equal(openEdges(plate), 0)
+    assert.ok(overhangArea(plate) < 0.01)
+  })
+
+  // Mid-gap on the back, above the lead: the rim's place at 27.3 to 28.5 is empty, the beam
+  // bowed out to 28.55 to 29.75.
+  it('has a beam bowed out where the rim was', () => {
+    assert.ok(shareIn(plate, [20, 27.4, 2], [22, 28.4, 4.8]) < 0.001, 'rim gone')
+    assert.ok(shareIn(plate, [20, 28.7, 2], [22, 29.6, 4.8]) > 0.999, 'beam there')
+    assert.ok(shareIn(plate, [-49.4, -1, 2], [-48.4, 1, 4.8]) < 0.001, 'side rim gone')
+  })
+
+  // The corner gaps past the end ribs keep their rim; the outline is straight up to x -45.5.
+  it('keeps the rim at the corners', () => {
+    assert.ok(shareIn(plate, [-45, 27.4, 0.2], [-43.5, 28.4, 4.8]) > 0.999)
+  })
+})
+
+// 100 x 46 with springs and a corner of 1: a 99 x 45 plate, a border of 1.5 front and back, too
+// narrow to open, so only the sides take springs. With the standard corner of 4 the sides would
+// not either: the gap between their ribs, y -20 to 20, runs into the corners' round past 18.5.
+it('puts no springs on a closed border', () => {
+  const space = { width: 100, depth: 46, pitch: 42, radius: 1, springs: true }
+  const plate = baseplate(plateLayout(space, BED))
+  assert.ok(Math.abs(plate.boundingBox.width - 101.5) < 0.01, `${plate.boundingBox.width}`)
+  assert.ok(Math.abs(plate.boundingBox.height - 45) < 0.01, `${plate.boundingBox.height}`)
+})
+
+// 520 x 200 with springs: 12 x 4 cells, open borders all round, in three pieces whose end ones
+// carry the springs' reach.
+it('keeps pieces with springs within the bed, each one solid', () => {
+  const space = { width: 520, depth: 200, pitch: 42, radius: 4, springs: true }
+  for (const piece of platePieces(plateLayout(space, BED))) {
+    const box = piece.shape.boundingBox
+    assert.ok(box.width <= BED && box.height <= BED, `${piece.name} fits the bed`)
+    assert.equal(solidsIn(piece.shape), 1, piece.name)
+  }
+})
+
+// 100 x 58 with springs and a corner of 9: every gap between ribs, y -20 to 20 on the sides and x
+// -41 to -1 and 1 to 41 front and back, runs into the corners' round past 18.5 and 40.5, so the
+// plate takes no springs and says so.
+it('builds the springs it names and no others', () => {
+  const space = { width: 100, depth: 58, pitch: 42, radius: 9, springs: true }
+  const layout = plateLayout(space, BED)
+  assert.deepEqual(springGaps(layout), { front: [], side: [] })
+  const plate = baseplate(layout)
+  assert.ok(Math.abs(plate.boundingBox.width - 99) < 0.01, `${plate.boundingBox.width}`)
+  assert.ok(Math.abs(plate.boundingBox.height - 57) < 0.01, `${plate.boundingBox.height}`)
 })

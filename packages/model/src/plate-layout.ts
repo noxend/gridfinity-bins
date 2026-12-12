@@ -15,21 +15,37 @@ export const PLATE_AREA = 490_000
 export const PLATE_RADIUS = BASEPLATE_RADIUS
 /** Sizes and radii are set in half millimetres. */
 export const PLATE_STEP = 0.5
-/**
- * The farthest a joining tab reaches past its seam into the next piece: the far side of the round
- * tab's head. A piece carries tabs on every seam to its right and behind it.
- */
-export const TAB_REACH = 3.2
+/** An open border keeps a rim round the plate and a wall along the grid this thick. */
+export const RIM = 1.2
+export const GRID_WALL = 1.2
+/** A border opening narrower than this stays solid. */
+const MIN_OPENING = 3
+
+/** Whether a border this wide is opened, or narrow enough to stay solid. */
+export const isOpenBorder = (border: number): boolean => {
+  return border - GRID_WALL - RIM >= MIN_OPENING
+}
+
+/** The rib on each grid line through an open border. */
+const BORDER_RIB = 2
+
+/** With springs, the plate's body is this much inside the space on every side. */
+export const SPRING_CLEAR = 0.5
+/** How far a spring bows out past the plate's body. */
+export const SPRING_REACH = 1.25
 
 export type PlateSpace = {
-  /** The plate's outside, in mm. */
+  /** The plate's outside, in mm; with springs, the inside of the space it presses against. */
   width: number
   depth: number
   pitch: number
   /** The radius of the plate's outer corners. */
   radius: number
+  /** Springs along the open borders, which press the plate against the space's walls. */
+  springs?: boolean
 }
 
+/** Its width and depth are the plate's body: with springs, SPRING_CLEAR in from the space. */
 export type PlateLayout = PlateSpace & {
   nx: number
   ny: number
@@ -47,10 +63,10 @@ const maxRadiusOf = (border: number): number => {
 }
 
 /**
- * Cells per piece along one side: the fewest pieces within the bed, tabs included, as even as
- * can be, the smaller ones at the ends, which also carry the border.
+ * Cells per piece along one side: the fewest pieces within the bed as even as can be, the smaller
+ * ones at the ends, which also carry `edge`: the border and the springs' reach.
  */
-const splitCells = (cells: number, pitch: number, border: number, bed: number): number[] => {
+const splitCells = (cells: number, pitch: number, edge: number, bed: number): number[] => {
   for (let count = 1; count <= cells; count++) {
     const small = Math.floor(cells / count)
     const larger = cells % count
@@ -64,8 +80,7 @@ const splitCells = (cells: number, pitch: number, border: number, bed: number): 
     }
     const widths = sizes.map((size, index) => {
       const ends = (index === 0 ? 1 : 0) + (index === count - 1 ? 1 : 0)
-      const tabs = index < count - 1 ? TAB_REACH : 0
-      return size * pitch + ends * border + tabs
+      return size * pitch + ends * edge
     })
     if (widths.every((width) => width <= bed)) {
       return sizes
@@ -75,22 +90,29 @@ const splitCells = (cells: number, pitch: number, border: number, bed: number): 
 }
 
 export const plateLayout = (space: PlateSpace, bed: number): PlateLayout => {
-  const nx = Math.floor(space.width / space.pitch)
-  const ny = Math.floor(space.depth / space.pitch)
+  const clear = space.springs === true ? SPRING_CLEAR : 0
+  const reach = space.springs === true ? SPRING_REACH : 0
+  const width = space.width - 2 * clear
+  const depth = space.depth - 2 * clear
+  const nx = Math.floor(width / space.pitch)
+  const ny = Math.floor(depth / space.pitch)
   if (nx < 1 || ny < 1) {
     throw new RangeError(`the space holds no whole ${space.pitch} mm cell`)
   }
+
   const border = {
-    x: (space.width - nx * space.pitch) / 2,
-    y: (space.depth - ny * space.pitch) / 2,
+    x: (width - nx * space.pitch) / 2,
+    y: (depth - ny * space.pitch) / 2,
   }
   return {
     ...space,
+    width,
+    depth,
     nx,
     ny,
     border,
-    columns: splitCells(nx, space.pitch, border.x, bed),
-    rows: splitCells(ny, space.pitch, border.y, bed),
+    columns: splitCells(nx, space.pitch, border.x + reach, bed),
+    rows: splitCells(ny, space.pitch, border.y + reach, bed),
   }
 }
 
@@ -127,4 +149,49 @@ const cutLines = (sizes: number[]): number[] => {
 /** The cut lines between pieces, as coordinates. */
 export const cutsOf = (sizes: number[], start: number, pitch: number): number[] => {
   return cutLines(sizes).map((line) => start + line * pitch)
+}
+
+/** A span across one axis, from low to high. */
+export type Span = [number, number]
+
+/** The ribs on the grid lines from `from`, each the span it takes across its line. */
+export const ribsOf = (from: number, cells: number, pitch: number): Span[] => {
+  return Array.from({ length: cells + 1 }, (_, index) => {
+    const at = from + index * pitch
+    return [at - BORDER_RIB / 2, at + BORDER_RIB / 2]
+  })
+}
+
+/** The spans between neighbouring ribs. */
+export const gapsOf = (ribs: Span[]): Span[] => {
+  const gaps: Span[] = []
+  for (let index = 0; index + 1 < ribs.length; index++) {
+    gaps.push([ribs[index][1], ribs[index + 1][0]])
+  }
+
+  return gaps
+}
+
+/**
+ * The gaps between two ribs that take a spring in place of their rim: with springs, on an open
+ * border, where the outline is straight, not yet turning into a corner's round. Front and back
+ * gaps run along x, the sides' along y.
+ */
+export const springGaps = (layout: PlateLayout): { front: Span[]; side: Span[] } => {
+  if (layout.springs !== true) {
+    return { front: [], side: [] }
+  }
+
+  const start = gridStart(layout)
+  const straightWithin = (half: number) => {
+    return (gap: Span) => gap[0] >= -half - 1e-6 && gap[1] <= half + 1e-6
+  }
+  const front = gapsOf(ribsOf(start.x, layout.nx, layout.pitch))
+  const side = gapsOf(ribsOf(start.y, layout.ny, layout.pitch))
+  const isFrontOpen = isOpenBorder(layout.border.y)
+  const isSideOpen = isOpenBorder(layout.border.x)
+  return {
+    front: isFrontOpen ? front.filter(straightWithin(layout.width / 2 - layout.radius)) : [],
+    side: isSideOpen ? side.filter(straightWithin(layout.depth / 2 - layout.radius)) : [],
+  }
 }

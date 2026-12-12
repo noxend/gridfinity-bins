@@ -1,5 +1,5 @@
-export { baseplate, platePieces } from './baseplate.ts'
-export type { PlatePiece } from './baseplate.ts'
+export { baseplate, clipInPlace, clipSpots, plateClip, platePieces } from './baseplate.ts'
+export type { ClipSpot, PlatePiece } from './baseplate.ts'
 export { plateLayout, radiusLimitOf } from './plate-layout.ts'
 export type { PlateLayout } from './plate-layout.ts'
 export { bin } from './bin.ts'

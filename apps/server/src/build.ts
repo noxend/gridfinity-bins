@@ -5,9 +5,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Piscina } from 'piscina'
 import { bin, divider, frame, GRID, lid, loadKernel } from '@gridfinity-bins/model'
+import { clipInPlace, clipSpots, plateClip } from '@gridfinity-bins/model'
 import { plateLayout, platePieces, radiusLimitOf } from '@gridfinity-bins/model'
 import { cellsOnBed, isPitch, PITCH_RANGE } from '@gridfinity-bins/model/design'
-import { PLATE_AREA, PLATE_RADIUS } from '@gridfinity-bins/model/plate-layout'
+import { PLATE_AREA, PLATE_RADIUS, SPRING_CLEAR } from '@gridfinity-bins/model/plate-layout'
 import { PLATE_SIDE, PLATE_STEP } from '@gridfinity-bins/model/plate-layout'
 import type { BinSize, PlateLayout } from '@gridfinity-bins/model'
 import type { Shape3D } from 'replicad'
@@ -43,6 +44,8 @@ export type PlateConfig = {
   /** The plate's outer corner radius, in mm. */
   radius: number
   pitch: number
+  /** Springs along the open borders; the width and depth are then the space's inside. */
+  springs: boolean
 }
 
 export type Config = BinConfig | PlateConfig
@@ -66,7 +69,7 @@ const UNITS = { low: 2, high: 8 }
 const MESH = { tolerance: 0.01, angularTolerance: 0.1 }
 const ID = /^(\d+)x(\d+)x(\d+)(?:-p(\d+(?:\.5)?))?(-label)?(-scoop)?(-lid)?(-frame)?(-dividers)?$/
 const HALF = '(\\d+(?:\\.5)?)'
-const PLATE_ID = new RegExp(`^plate-${HALF}x${HALF}(?:-p${HALF})?(?:-r${HALF})?$`)
+const PLATE_ID = new RegExp(`^plate-${HALF}x${HALF}(?:-p${HALF})?(?:-r${HALF})?(-springs)?$`)
 
 const cellsOn = (pitch: number) => {
   return { low: 1, high: cellsOnBed(BED, pitch) }
@@ -114,7 +117,8 @@ const layoutOf = (config: PlateConfig): PlateLayout => {
 
 const checkedPlate = (fields: Record<string, unknown>): PlateConfig => {
   const pitch = pitchFrom(fields.pitch)
-  const side = { low: pitch, high: PLATE_SIDE }
+  const springs = fields.springs === undefined ? false : yesNo(fields.springs, 'springs')
+  const side = { low: pitch + (springs ? 2 * SPRING_CLEAR : 0), high: PLATE_SIDE }
   const width = onStep(fields.width, 'width', side)
   const depth = onStep(fields.depth, 'depth', side)
   if (width * depth > PLATE_AREA) {
@@ -122,10 +126,10 @@ const checkedPlate = (fields: Record<string, unknown>): PlateConfig => {
     throw new RangeError(`depth: at most ${deepest} with a width of ${width}`)
   }
   const radiusField = fields.radius === undefined ? PLATE_RADIUS : fields.radius
-  const space = { width, depth, pitch, radius: 0 }
+  const space = { width, depth, pitch, radius: 0, springs }
   const high = radiusLimitOf(plateLayout(space, BED))
   const radius = onStep(radiusField, 'radius', { low: 0, high })
-  return { kind: 'baseplate', width, depth, radius, pitch }
+  return { kind: 'baseplate', width, depth, radius, pitch, springs }
 }
 
 const checkedBin = (fields: Record<string, unknown>): BinConfig => {
@@ -177,10 +181,11 @@ const sizeOf = (config: Config): string => {
   return `${config.nx}x${config.ny}x${config.units}`
 }
 
-/** The size as parts and plates are named, with the pitch when it is not GRID. */
+/** The size as parts and plates are named, with the pitch when it is not GRID and any springs. */
 const nameOf = (config: Config): string => {
   const pitch = config.pitch === GRID ? '' : ` p${config.pitch}`
-  return `${sizeOf(config)}${pitch}`
+  const springs = config.kind === 'baseplate' && config.springs ? ' springs' : ''
+  return `${sizeOf(config)}${pitch}${springs}`
 }
 
 const FLAGS = ['label', 'scoop', 'lid', 'frame', 'dividers'] as const
@@ -189,7 +194,8 @@ const idOf = (config: Config): string => {
   const pitch = config.pitch === GRID ? '' : `-p${config.pitch}`
   if (config.kind === 'baseplate') {
     const radius = config.radius === PLATE_RADIUS ? '' : `-r${config.radius}`
-    return `plate-${sizeOf(config)}${pitch}${radius}`
+    const springs = config.springs ? '-springs' : ''
+    return `plate-${sizeOf(config)}${pitch}${radius}${springs}`
   }
   const flags = FLAGS.filter((flag) => config[flag]).map((flag) => `-${flag}`)
   return `${sizeOf(config)}${pitch}${flags.join('')}`
@@ -314,11 +320,11 @@ const binPlates = (size: string, kinds: Meshed[]): Plate[] => {
 /** The gap between the pieces in the assembled view, so the seams show. */
 const SEAM_GAP = 0.4
 
-/** How far the mesh reaches along x. */
-const widthOf = (mesh: Mesh): number => {
+/** How far the mesh reaches along x (axis 0) or y (axis 1). */
+const extentOf = (mesh: Mesh, axis: 0 | 1): number => {
   let low = Infinity
   let high = -Infinity
-  for (let at = 0; at < mesh.vertices.length; at += 3) {
+  for (let at = axis; at < mesh.vertices.length; at += 3) {
     low = Math.min(low, mesh.vertices[at])
     high = Math.max(high, mesh.vertices[at])
   }
@@ -326,6 +332,11 @@ const widthOf = (mesh: Mesh): number => {
   return high - low
 }
 
+const widthOf = (mesh: Mesh): number => {
+  return extentOf(mesh, 0)
+}
+
+/** A piece, or a clip, whose column or row is half way between the pieces either side of it. */
 type MeshedPiece = { column: number; row: number; mesh: Mesh }
 
 /** The pieces' meshes in place, moved apart by `gap` at every seam, so the seams show. */
@@ -352,19 +363,42 @@ const assembled = (pieces: MeshedPiece[], gap: number): Mesh => {
   return { vertices, triangles }
 }
 
+/** The clips standing on an end, as many plates as they take, in rows on each. */
+const clipPlates = (size: string, mesh: Mesh, count: number): Plate[] => {
+  const across = (extent: number) => {
+    return Math.max(1, Math.floor((BED + PART_GAP) / (extent + PART_GAP)))
+  }
+  const perPlate = across(extentOf(mesh, 0)) * across(extentOf(mesh, 1))
+  const plates: Plate[] = []
+  for (let first = 0; first < count; first += perPlate) {
+    const parts = Array.from({ length: Math.min(perPlate, count - first) }, () => {
+      return { name: 'Clip', mesh }
+    })
+    plates.push({ name: `${size} clips`, parts })
+  }
+
+  return plates
+}
+
 /**
- * The pieces, a plate each, and the pieces put together for the page to show first. A plate that
- * needs no cut is one piece.
+ * The pieces, a plate each, the clips that hold them together, and the pieces put together with
+ * their clips for the page to show first. A plate that needs no cut is one piece.
  */
 const plateBuild = (config: PlateConfig, size: string) => {
   const layout = layoutOf(config)
   const pieces = platePieces(layout).map(({ name, column, row, shape }) => {
     return { name, column, row, mesh: shape.mesh(MESH) }
   })
+  const spots = clipSpots(layout)
   const kinds: Meshed[] = []
   const plates: Plate[] = []
   if (pieces.length > 1) {
-    const mesh = assembled(pieces, SEAM_GAP)
+    const clips = spots.map((spot) => {
+      const column = spot.across === 'x' ? spot.column + 0.5 : spot.column
+      const row = spot.across === 'y' ? spot.row + 0.5 : spot.row
+      return { column, row, mesh: clipInPlace(spot).mesh(MESH) }
+    })
+    const mesh = assembled([...pieces, ...clips], SEAM_GAP)
     kinds.push({ stem: 'assembled', name: `Baseplate ${size}`, count: 1, mesh })
   }
   for (const piece of pieces) {
@@ -372,6 +406,11 @@ const plateBuild = (config: PlateConfig, size: string) => {
     const stem = `piece-${piece.name.toLowerCase()}`
     kinds.push({ stem, name, count: 1, mesh: piece.mesh })
     plates.push({ name: `${size} ${piece.name}`, parts: [{ name, mesh: piece.mesh }] })
+  }
+  if (spots.length > 0) {
+    const mesh = plateClip().mesh(MESH)
+    kinds.push({ stem: 'clip', name: 'Clip', count: spots.length, mesh })
+    plates.push(...clipPlates(size, mesh, spots.length))
   }
   return { kinds, plates }
 }

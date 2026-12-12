@@ -4,6 +4,8 @@ import { fitFor } from '@gridfinity-bins/model/fit'
 import type { ObjectSize } from '@gridfinity-bins/model/fit'
 import { plateLayout, radiusLimitOf } from '@gridfinity-bins/model/plate-layout'
 import { PLATE_AREA, PLATE_SIDE, PLATE_STEP } from '@gridfinity-bins/model/plate-layout'
+import { SPRING_CLEAR, springGaps } from '@gridfinity-bins/model/plate-layout'
+import type { PlateLayout } from '@gridfinity-bins/model/plate-layout'
 import type { BuildConfig, Config, PlateConfig } from './api'
 
 const BED = 256
@@ -136,13 +138,18 @@ export const maxDepthFor = (width: number): number => {
   return Math.min(PLATE_SIDE, toStep(PLATE_AREA / width))
 }
 
+/** The narrowest side: one cell, and with springs the clearance either side of it. */
+export const minSideFor = (plate: PlateConfig): number => {
+  return plate.pitch + (plate.springs ? 2 * SPRING_CLEAR : 0)
+}
+
 /**
- * The plate with what it cannot have cut back: each side from one cell to PLATE_SIDE, the depth
- * within the area for its width, the corner within what the border leaves.
+ * The plate with what it cannot have cut back: each side from its narrowest to PLATE_SIDE, the
+ * depth within the area for its width, the corner within what the border leaves.
  */
 export const consistentPlate = (plate: PlateConfig): PlateConfig => {
   const side = (value: number) => {
-    return Math.min(Math.max(value, plate.pitch), PLATE_SIDE)
+    return Math.min(Math.max(value, minSideFor(plate)), PLATE_SIDE)
   }
   const width = side(plate.width)
   const depth = Math.min(side(plate.depth), maxDepthFor(width))
@@ -156,7 +163,8 @@ const count = (value: number, one: string, several: string): string => {
 
 export const plateTitle = (plate: PlateConfig): string => {
   const grid = plate.pitch === GRID ? '' : `, ${plate.pitch} mm grid`
-  return `Baseplate ${plate.width} × ${plate.depth} mm${grid}`
+  const springs = plate.springs ? ', springs' : ''
+  return `Baseplate ${plate.width} × ${plate.depth} mm${grid}${springs}`
 }
 
 /** Cells and pieces, short enough for one line. */
@@ -164,6 +172,24 @@ export const plateSummary = (plate: PlateConfig): string => {
   const layout = layoutOf(plate)
   const pieces = layout.columns.length * layout.rows.length
   return [`${layout.nx}×${layout.ny} cells`, count(pieces, 'piece', 'pieces')].join(' · ')
+}
+
+/** Where the springs go: the model's own rule, so the words match the plate. */
+const springsFact = (layout: PlateLayout): string => {
+  const { front, side } = springGaps(layout)
+  const inset = 'the plate is 0.5 mm in from each wall'
+  if (front.length === 0 && side.length === 0) {
+    return `No open border with a straight edge to take them, so no springs; ${inset}.`
+  }
+
+  let where = 'all round'
+  if (side.length === 0) {
+    where = 'front and back'
+  }
+  if (front.length === 0) {
+    where = 'at the sides'
+  }
+  return `Springs ${where} reach 0.75 mm past the walls; ${inset}.`
 }
 
 /** What the space gives, in sentences: the cells, the border round them, the pieces. */
@@ -181,12 +207,16 @@ export const plateFacts = (plate: PlateConfig): string[] => {
   }
   let print = 'Prints in one piece.'
   if (pieces > 1) {
-    print = `Prints in ${pieces} pieces that lock together by tabs pushed in from above.`
+    print = `Prints in ${pieces} pieces, held together by clips pressed on over the seams.`
   }
-  return [cells, border, print]
+  const facts = [cells, border, print]
+  if (plate.springs) {
+    facts.push(springsFact(layout))
+  }
+  return facts
 }
 
-const PLATE_KEYS: (keyof PlateConfig)[] = ['width', 'depth', 'radius', 'pitch']
+const PLATE_KEYS: (keyof PlateConfig)[] = ['width', 'depth', 'radius', 'pitch', 'springs']
 
 export const sameBuild = (a: BuildConfig, b: BuildConfig): boolean => {
   if (a.kind === 'bin' && b.kind === 'bin') {

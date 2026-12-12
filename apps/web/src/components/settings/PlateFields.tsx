@@ -1,6 +1,7 @@
 import { PLATE_SIDE, PLATE_STEP } from '@gridfinity-bins/model/plate-layout'
 import type { PlateConfig } from '../../lib/api'
-import { maxDepthFor, maxRadiusFor, plateFacts } from '../../lib/config'
+import { Description, Label, Switch } from '@heroui/react'
+import { maxDepthFor, maxRadiusFor, minSideFor, plateFacts } from '../../lib/config'
 import { LengthField } from './LengthField'
 import { PitchField } from './PitchField'
 
@@ -29,7 +30,7 @@ export const PlateFields = ({ plate, isDisabled, onChange }: PlateFieldsProps) =
         <LengthField
           label="Width"
           value={plate.width}
-          min={plate.pitch}
+          min={minSideFor(plate)}
           max={PLATE_SIDE}
           step={PLATE_STEP}
           isDisabled={isDisabled}
@@ -38,7 +39,7 @@ export const PlateFields = ({ plate, isDisabled, onChange }: PlateFieldsProps) =
         <LengthField
           label="Depth"
           value={plate.depth}
-          min={plate.pitch}
+          min={minSideFor(plate)}
           max={maxDepthFor(plate.width)}
           step={PLATE_STEP}
           isDisabled={isDisabled}
@@ -61,6 +62,24 @@ export const PlateFields = ({ plate, isDisabled, onChange }: PlateFieldsProps) =
         isDisabled={isDisabled}
         onChange={(pitch) => set({ pitch })}
       />
+      <Switch
+        isSelected={plate.springs}
+        isDisabled={isDisabled}
+        onChange={(springs) => onChange({ ...plate, springs })}
+      >
+        <Switch.Content>
+          <Switch.Control>
+            <Switch.Thumb />
+          </Switch.Control>
+          <div className="flex flex-col">
+            <Label className="font-normal">Springs on the edges</Label>
+            <Description>
+              For a drawer: the size is its inside, and springs along the open border hold the plate
+              in place.
+            </Description>
+          </div>
+        </Switch.Content>
+      </Switch>
 
       <div className="flex flex-col gap-1 text-sm text-muted">
         {plateFacts(plate).map((fact) => (

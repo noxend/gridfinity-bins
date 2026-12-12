@@ -109,6 +109,7 @@ export const queryParsers = (defaults: Config, plate: PlateConfig) => {
     w: parseAsHalf.withDefault(plate.width),
     d: parseAsHalf.withDefault(plate.depth),
     r: parseAsHalf.withDefault(plate.radius),
+    springs: parseAsFlag.withDefault(plate.springs),
   }
 }
 
@@ -119,6 +120,7 @@ type Query = Config & {
   w: number
   d: number
   r: number
+  springs: boolean
 }
 
 export const configOf = (query: Query): Config => {
@@ -157,9 +159,21 @@ export const objectQuery = (object: ObjectSize) => {
 }
 
 export const plateOf = (query: Query): PlateConfig => {
-  return { width: query.w, depth: query.d, radius: query.r, pitch: query.pitch }
+  return {
+    width: query.w,
+    depth: query.d,
+    radius: query.r,
+    pitch: query.pitch,
+    springs: query.springs,
+  }
 }
 
 export const plateQuery = (plate: PlateConfig) => {
-  return { w: plate.width, d: plate.depth, r: plate.radius, pitch: plate.pitch }
+  return {
+    w: plate.width,
+    d: plate.depth,
+    r: plate.radius,
+    pitch: plate.pitch,
+    springs: plate.springs,
+  }
 }

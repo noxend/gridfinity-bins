@@ -66,6 +66,9 @@ describe('POST /api/build', () => {
     { body: { kind: 'baseplate', width: 60, depth: 60, radius: 30 }, field: 'radius' },
     // No border: the outer corner can be no rounder than the socket's own 4.
     { body: { kind: 'baseplate', width: 294, depth: 84, radius: 4.5 }, field: 'radius' },
+    { body: { kind: 'baseplate', width: 300, depth: 100, springs: 'yes' }, field: 'springs' },
+    // With springs the plate is 0.5 in from each wall, so one cell of 42 needs a space of 43.
+    { body: { kind: 'baseplate', width: 42.5, depth: 100, springs: true }, field: 'width' },
   ]
   for (const { body, field } of bad) {
     it(`refuses ${JSON.stringify(body)} naming ${field}`, async () => {
@@ -238,8 +241,8 @@ describe('a 2x1x2 build on a grid of 50.5', () => {
   })
 })
 
-// 300 x 100 on a 42 mm grid is 7 x 2 cells, too wide for the bed: pieces of 4 and 3 cells, joined
-// by tabs on them.
+// 300 x 100 on a 42 mm grid is 7 x 2 cells, too wide for the bed: pieces of 4 and 3 cells, held
+// by a clip on each of the two cells the seam runs through.
 describe('a baseplate in two pieces', () => {
   let build: Build
   const app = appOn(data)
@@ -253,15 +256,23 @@ describe('a baseplate in two pieces', () => {
   it('is named by its space, with the standard grid and corner left out', () => {
     assert.equal(build.id, 'plate-300x100')
     assert.equal(build.filename, 'Gridfinity plate-300x100.3mf')
-    const config = { kind: 'baseplate', width: 300, depth: 100, radius: 4, pitch: 42 }
+    const config = {
+      kind: 'baseplate',
+      width: 300,
+      depth: 100,
+      radius: 4,
+      pitch: 42,
+      springs: false,
+    }
     assert.deepEqual(build.config, config)
   })
 
-  it('shows the plate put together, then each piece', async () => {
+  it('shows the plate put together, then each piece and the clips', async () => {
     assert.deepEqual(build.parts, [
       { stem: 'assembled', name: 'Baseplate 300x100', count: 1 },
       { stem: 'piece-a1', name: 'Piece A1', count: 1 },
       { stem: 'piece-b1', name: 'Piece B1', count: 1 },
+      { stem: 'clip', name: 'Clip', count: 2 },
     ])
     for (const part of build.parts) {
       const stl = await app.request(`/api/builds/${build.id}/stl/${part.stem}`)
@@ -269,15 +280,16 @@ describe('a baseplate in two pieces', () => {
     }
   })
 
-  it('prints each piece on its own plate', async () => {
+  it('prints each piece on its own plate, and the clips on one more', async () => {
     assert.deepEqual(build.plates, [
       { name: '300x100 A1', parts: ['Piece A1'] },
       { name: '300x100 B1', parts: ['Piece B1'] },
+      { name: '300x100 clips', parts: ['Clip', 'Clip'] },
     ])
     const file = await app.request(`/api/builds/${build.id}/file`)
     const files = unzipSync(new Uint8Array(await file.arrayBuffer()))
     const objects = Object.keys(files).filter((name) => name.startsWith('3D/Objects/'))
-    assert.equal(objects.length, 2)
+    assert.equal(objects.length, 4)
   })
 })
 
@@ -292,6 +304,35 @@ describe('a baseplate in one piece', () => {
     assert.equal(build.id, 'plate-130x90-p60-r2')
     assert.deepEqual(build.parts, [{ stem: 'piece-a1', name: 'Piece A1', count: 1 }])
     assert.deepEqual(build.plates, [{ name: '130x90 p60 A1', parts: ['Piece A1'] }])
+  })
+})
+
+// 100 x 58 with springs: the plate is 99 x 57, 2 x 1 cells with an open border of 7.5 all round,
+// and its springs bow 1.25 past it, 0.75 past the space's walls.
+describe('a baseplate with springs', () => {
+  it('is named with its springs and reaches past the space it was given', async () => {
+    const app = appOn(data)
+    const body = { kind: 'baseplate', width: 100, depth: 58, springs: true }
+    const response = await postBuild(app, body)
+    assert.equal(response.status, 200)
+    const build: Build = await response.json()
+    assert.equal(build.id, 'plate-100x58-springs')
+    assert.deepEqual(build.plates, [{ name: '100x58 springs A1', parts: ['Piece A1'] }])
+    const stl = await app.request(`/api/builds/${build.id}/stl/piece-a1`)
+    const bytes = new DataView(await stl.arrayBuffer())
+    const xs: number[] = []
+    const ys: number[] = []
+    for (let triangle = 0; triangle < bytes.getUint32(80, true); triangle++) {
+      for (let corner = 0; corner < 3; corner++) {
+        const at = 84 + 50 * triangle + 12 + 12 * corner
+        xs.push(bytes.getFloat32(at, true))
+        ys.push(bytes.getFloat32(at + 4, true))
+      }
+    }
+    const width = Math.max(...xs) - Math.min(...xs)
+    const depth = Math.max(...ys) - Math.min(...ys)
+    assert.ok(Math.abs(width - 101.5) < 0.01, `${width} wide`)
+    assert.ok(Math.abs(depth - 59.5) < 0.01, `${depth} deep`)
   })
 })
 

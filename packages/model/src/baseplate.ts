@@ -1,60 +1,42 @@
-import { draw, makeBox, makeCompound, makeCylinder } from 'replicad'
-import type { Shape3D, Sketch } from 'replicad'
+import { draw, makeBox, makeCompound } from 'replicad'
+import type { Drawing, Shape3D, Sketch } from 'replicad'
 import { fuseGlued, loftLevels, OVERRUN, roundedRect } from './shape.ts'
 import type { Level } from './shape.ts'
-import { cutsOf, gridStart, TAB_REACH } from './plate-layout.ts'
-import type { PlateLayout } from './plate-layout.ts'
+import { cutsOf, gapsOf, GRID_WALL, gridStart, isOpenBorder, RIM, ribsOf } from './plate-layout.ts'
+import { springGaps, SPRING_REACH } from './plate-layout.ts'
+import type { PlateLayout, Span } from './plate-layout.ts'
 import { BASEPLATE_CLEARANCE, BASEPLATE_HEIGHT, BASEPLATE_LOWER } from './standard.ts'
 import { BASEPLATE_RADIUS, BASEPLATE_STRAIGHT, BASEPLATE_UPPER } from './standard.ts'
 
 /**
  * A baseplate for a space of any size: an open frame of whole cells, an even border round it. A
- * border wide enough is opened to a rim, a wall along the grid and a rib on each grid line. One
- * too large for the bed is cut on cell lines into pieces joined by jigsaw tabs. A tab is a flat
- * outline stood straight up, a trapezoid cut flat below the plate's top or, where a band at the
- * grid's edge is too narrow for it, a round one trimmed by the plate. Its pocket goes through the
- * plate, so no face of either points down. The plate is centred on the origin, its bottom at z 0.
+ * border wide enough is opened to a rim, a wall along the grid and a rib on each grid line; with
+ * springs, the rim between two ribs on a straight edge is a beam bowed out. One too large for the
+ * bed is cut on cell lines into pieces, held together by clips pressed on over the seams. The
+ * plate is centred on the origin, its bottom at z 0.
  */
 
 export const PLATE_HEIGHT = BASEPLATE_HEIGHT
 
-/** The open border: a rim round the plate, a wall along the grid, a rib on each grid line. */
-const RIM = 1.2
-const GRID_WALL = 1.2
-const BORDER_RIB = 2
-/** A border opening narrower than this stays solid. */
-const MIN_OPENING = 3
-/** The rib on a seam through an open border, widened to hold a tab and its pocket. */
-const SEAM_BAR = 9
+/**
+ * A clip sits mid-cell on every cell a seam runs through. Under it the rib is taken away down to
+ * the plate's bottom but for a core CORE_HALF either side of the seam and CORE_TOP high, half on
+ * each piece. The clip has the rib's outside from the bottom up, cut flat CLIP_TOP_CUT under the
+ * ridge, and a groove the core's shape, CLIP_PLAY larger on every side, its mouth chamfered.
+ */
+const CLIP_LENGTH = 12
+const CLIP_PLAY = 0.25
+const CORE_HALF = 1.2
+const CORE_TOP = 2.5
+const CLIP_TOP_CUT = 0.4
+const CLIP_MOUTH = 0.3
+/** Wider than the rib at its foot, so the room under a clip takes all of the rib. */
+const CLIP_ROOM = 3
 
-/** The tab: a trapezoid this wide at its seam and at its far end, its sides at 30 degrees. */
-const TAB_ROOT = 1.6
-const TAB_END = 3.2
-const TAB_SLOPE = Math.tan(Math.PI / 6)
-const TRAPEZOID_REACH = (TAB_END - TAB_ROOT) / 2 / TAB_SLOPE
-/** Off the tab's two outer corners, which the pocket's corners print rounded. */
-const TAB_CORNER_CUT = 0.3
-/** The pocket is the tab this much larger on every side, chosen from coupons at 0.18 and 0.22. */
-const PLAY = 0.22
-/** The pocket's half width at its far end, its widest. */
-const POCKET_HALF =
-  TAB_ROOT / 2 + PLAY * Math.hypot(1, TAB_SLOPE) + TAB_SLOPE * (TRAPEZOID_REACH + PLAY)
-/**
- * The round tab, for a grid-edge joint whose band is too narrow for the trapezoid's pocket: a
- * neck from the seam, then a round head reaching TAB_REACH past the seam. Its pocket is
- * ROUND_PLAY larger all round; more would break through the plate's outside with no border.
- */
-const NECK_WIDTH = 1.6
-const HEAD_RADIUS = 1.2
-const HEAD_AT = TAB_REACH - HEAD_RADIUS
-const ROUND_PLAY = 0.14
-/** The half rib at the grid's edge, at its foot, from the grid line in. */
-const HALF_RIB = BASEPLATE_UPPER + BASEPLATE_LOWER
-/**
- * The thinnest wall a tab at the grid's edge may leave either side of its pocket: one line of the
- * 0.4 mm nozzle. Thinner walls were never printed; a print that shows one holds can lower it.
- */
-const MIN_POCKET_WALL = 0.45
+/** A spring's beam, as thick as the rim. */
+const SPRING_BEAM = RIM
+/** Its outside leans out over this height at the bottom, under 45 degrees. */
+const SPRING_LEAD = 1.4
 
 /** One cell's socket, open at the bottom and on past the top. */
 const socket = (pitch: number): Shape3D => {
@@ -72,20 +54,17 @@ const socket = (pitch: number): Shape3D => {
   return loftLevels(pitch, pitch, levels, BASEPLATE_RADIUS)
 }
 
-/** Whether a border this wide is opened, or narrow enough to stay solid. */
-const isOpen = (border: number): boolean => {
-  return border - GRID_WALL - RIM >= MIN_OPENING
-}
-
-const isOn = (line: number, cuts: number[]): boolean => {
-  return cuts.some((cut) => Math.abs(cut - line) < 1e-6)
-}
-
 /** A rectangle on the plate, from its low corner to its high one. */
 type Area = { x0: number; y0: number; x1: number; y1: number }
 
 const overlaps = (a: Area, b: Area): boolean => {
   return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+}
+
+const isCentreIn = (inner: Area, outer: Area): boolean => {
+  const x = (inner.x0 + inner.x1) / 2
+  const y = (inner.y0 + inner.y1) / 2
+  return x > outer.x0 && x < outer.x1 && y > outer.y0 && y < outer.y1
 }
 
 const areaOf = (shape: Shape3D): Area => {
@@ -132,6 +111,7 @@ const kitOf = (layout: PlateLayout) => {
     y1: start.y + ny * pitch,
   }
   const openings = borderOpenings(layout).map((shape) => ({ shape, area: areaOf(shape) }))
+  const beams = springsOf(layout).map((shape) => ({ shape, area: areaOf(shape) }))
   const square = { x: width / 2 - layout.radius, y: depth / 2 - layout.radius }
   const centres: { x: number; y: number }[] = []
 
@@ -162,7 +142,7 @@ const kitOf = (layout: PlateLayout) => {
     })
   }
 
-  /** The border within `area`, cut by the holes that reach it; null where it has none. */
+  /** The border within `area`, cut by the holes that reach it, with its springs; null if none. */
   const borderIn = (area: Area, holes: Placed[]): Shape3D | null => {
     const hasSide = layout.border.x > 1e-6 && (area.x0 < grid.x0 || area.x1 > grid.x1)
     const hasEnd = layout.border.y > 1e-6 && (area.y0 < grid.y0 || area.y1 > grid.y1)
@@ -171,28 +151,17 @@ const kitOf = (layout: PlateLayout) => {
     }
 
     const plain = block.clone().intersect(boxOf(area)).cut(boxOf(grid))
-    const border = cutNear(plain, area, openings)
-    return cutNear(border, areaOf(border), holes)
+    const border = cutNear(cutNear(plain, area, openings), area, holes)
+    const own = beams.filter((beam) => isCentreIn(beam.area, area))
+    if (own.length === 0) {
+      return border
+    }
+
+    const shapes = own.map((beam) => beam.shape.clone())
+    return border.fuse(makeCompound(shapes) as Shape3D)
   }
 
-  /** The plate within a small outline, such as a tab's, built from the plain block. */
-  const plateWithin = (outline: Shape3D): Shape3D => {
-    const area = areaOf(outline)
-    const plate = block.clone().intersect(outline)
-    const holes = [
-      ...openings.filter((opening) => overlaps(opening.area, area)),
-      ...centres
-        .filter((centre) => overlaps(cellAreaOf(centre), area))
-        .map((centre) => {
-          const shape = hollow.clone().translate([centre.x, centre.y, 0])
-          return { shape, area: cellAreaOf(centre) }
-        }),
-    ]
-
-    return cutNear(plate, area, holes)
-  }
-
-  return { cellsIn, borderIn, plateWithin }
+  return { cellsIn, borderIn }
 }
 
 const glued = (cells: Shape3D[], others: Shape3D[]): Shape3D => {
@@ -217,50 +186,43 @@ export const baseplate = (layout: PlateLayout): Shape3D => {
   return glued(kit.cellsIn(area, []), border === null ? [] : [border])
 }
 
-/** A rib as the span it takes across its grid line. */
-type Rib = [number, number]
-
-/** The ribs on the grid lines from `from`, each the width of a bar where a seam runs. */
-const ribsOf = (from: number, cells: number, pitch: number, cuts: number[]): Rib[] => {
-  return Array.from({ length: cells + 1 }, (_, index) => {
-    const at = from + index * pitch
-    const half = (isOn(at, cuts) ? SEAM_BAR : BORDER_RIB) / 2
-    return [at - half, at + half]
-  })
-}
-
-/** The spans between ribs, and past the outer ribs out to `ends` when there are any. */
-const gapsOf = (ribs: Rib[], ends: [number, number] | null): [number, number][] => {
-  const gaps: [number, number][] = []
-  for (let index = 0; index + 1 < ribs.length; index++) {
-    gaps.push([ribs[index][1], ribs[index + 1][0]])
+/** The open border's ribs along x (front and back) and along y (the sides), and its springs. */
+const sidesOf = (layout: PlateLayout) => {
+  const start = gridStart(layout)
+  const sprung = springGaps(layout)
+  const isIn = (gap: Span, list: Span[]) => {
+    return list.some((each) => each[0] === gap[0] && each[1] === gap[1])
   }
 
-  if (ends !== null) {
-    gaps.unshift([ends[0], ribs[0][0]])
-    gaps.push([ribs[ribs.length - 1][1], ends[1]])
+  const front = {
+    isOpen: isOpenBorder(layout.border.y),
+    ribs: ribsOf(start.x, layout.nx, layout.pitch),
+    isSprung: (gap: Span) => isIn(gap, sprung.front),
   }
-
-  return gaps
+  const side = {
+    isOpen: isOpenBorder(layout.border.x),
+    ribs: ribsOf(start.y, layout.ny, layout.pitch),
+    isSprung: (gap: Span) => isIn(gap, sprung.side),
+  }
+  return { front, side, sprung }
 }
 
 /**
- * What the border loses: all of it but the rim, the wall along the grid and the ribs, the rib on
- * a seam widened to a bar. The openings are boxes between the ribs, which never overlap, so they
- * can be cut together; with the sides open too, the front and back ones run out into the corners.
- * A box that reaches into a corner is trimmed to the rim's round there.
+ * What the border loses: all of it but the rim, the wall along the grid and the ribs, and the rim
+ * where a spring takes its place. The openings are boxes between the ribs, which never overlap, so
+ * they can be cut together. A box that reaches into a corner is trimmed to the rim's round there.
  */
 const borderOpenings = (layout: PlateLayout): Shape3D[] => {
-  const { border, width, depth, pitch } = layout
-  const isSideOpen = isOpen(border.x)
-  const isFrontOpen = isOpen(border.y)
-  if (!isSideOpen && !isFrontOpen) {
+  const { width, depth } = layout
+  const { front, side } = sidesOf(layout)
+  if (!front.isOpen && !side.isOpen) {
     return []
   }
 
   const start = gridStart(layout)
-  const end = { x: start.x + layout.nx * pitch, y: start.y + layout.ny * pitch }
+  const end = { x: start.x + layout.nx * layout.pitch, y: start.y + layout.ny * layout.pitch }
   const rim = { x: width / 2 - RIM, y: depth / 2 - RIM }
+  const outside = { x: width / 2 + 1, y: depth / 2 + 1 }
   const square = { x: width / 2 - layout.radius, y: depth / 2 - layout.radius }
   const corner = Math.max(layout.radius - RIM, 0.1)
   const inside = roundedRect(2 * rim.x, 2 * rim.y, corner, -1)
@@ -283,236 +245,182 @@ const borderOpenings = (layout: PlateLayout): Shape3D[] => {
     boxes.push(box)
   }
 
-  if (isFrontOpen) {
-    const xCuts = cutsOf(layout.columns, start.x, pitch)
-    const ribs = ribsOf(start.x, layout.nx, pitch, xCuts)
-    const ends: [number, number] | null = isSideOpen ? [-rim.x, rim.x] : null
-    for (const [x0, x1] of gapsOf(ribs, ends)) {
+  if (front.isOpen) {
+    for (const gap of gapsOf(front.ribs)) {
+      const reach = front.isSprung(gap) ? outside.y : rim.y
+      open(gap[0], -reach, gap[1], start.y - GRID_WALL)
+      open(gap[0], end.y + GRID_WALL, gap[1], reach)
+    }
+  }
+
+  // With the sides open too, the front and back openings run out into the corners, never sprung.
+  if (front.isOpen && side.isOpen) {
+    const last = front.ribs[front.ribs.length - 1]
+    for (const [x0, x1] of [
+      [-rim.x, front.ribs[0][0]],
+      [last[1], rim.x],
+    ]) {
       open(x0, -rim.y, x1, start.y - GRID_WALL)
       open(x0, end.y + GRID_WALL, x1, rim.y)
     }
   }
 
-  if (isSideOpen) {
-    const yCuts = cutsOf(layout.rows, start.y, pitch)
-    const ribs = ribsOf(start.y, layout.ny, pitch, yCuts)
-    for (const [y0, y1] of gapsOf(ribs, null)) {
-      open(-rim.x, y0, start.x - GRID_WALL, y1)
-      open(end.x + GRID_WALL, y0, rim.x, y1)
+  if (side.isOpen) {
+    for (const gap of gapsOf(side.ribs)) {
+      const reach = side.isSprung(gap) ? outside.x : rim.x
+      open(-reach, gap[0], start.x - GRID_WALL, gap[1])
+      open(end.x + GRID_WALL, gap[0], reach, gap[1])
     }
   }
 
   return boxes
 }
 
-/** Where a tab sits along a seam, and whether it is the round one. */
-type Stop = { along: number; round: boolean }
+/** A beam's section, `bow` out at its middle, across u from -span / 2, its outer ends at v 0. */
+const beamSection = (span: number, bow: number): Drawing => {
+  const half = span / 2
+  return draw([-half, -SPRING_BEAM])
+    .lineTo([-half, 0])
+    .threePointsArcTo([half, 0], [0, bow])
+    .lineTo([half, -SPRING_BEAM])
+    .threePointsArcTo([-half, -SPRING_BEAM], [0, bow - SPRING_BEAM])
+    .close()
+}
 
-/** A tab across a seam: at `at` across it, centred at `along` on it. */
-type Joint = Stop & { across: 'x' | 'y'; at: number }
+/** A spring along x bowing out to +y, its ends' outer faces at y 0, its lead at the bottom. */
+const springOf = (span: number): Shape3D => {
+  const foot = beamSection(span, 0.01).sketchOnPlane('XY', 0) as Sketch
+  const full = () => {
+    return beamSection(span, SPRING_REACH).sketchOnPlane('XY', SPRING_LEAD) as Sketch
+  }
+  const lead = foot.loftWith(full(), { ruled: true }) as Shape3D
+  const rest = full().extrude(PLATE_HEIGHT - SPRING_LEAD) as Shape3D
+  return lead.fuse(rest)
+}
+
+/** The springs, one in each sprung gap, in place. */
+const springsOf = (layout: PlateLayout): Shape3D[] => {
+  const sprung = springGaps(layout)
+  const springs: Shape3D[] = []
+  const halfWidth = layout.width / 2
+  const halfDepth = layout.depth / 2
+  for (const gap of sprung.front) {
+    const middle = (gap[0] + gap[1]) / 2
+    const spring = springOf(gap[1] - gap[0])
+    springs.push(spring.clone().translate([middle, halfDepth, 0]))
+    springs.push(spring.rotate(180, [0, 0, 0], [0, 0, 1]).translate([middle, -halfDepth, 0]))
+  }
+
+  for (const gap of sprung.side) {
+    const middle = (gap[0] + gap[1]) / 2
+    const spring = springOf(gap[1] - gap[0])
+    const right = spring.clone().rotate(-90, [0, 0, 0], [0, 0, 1])
+    springs.push(right.translate([halfWidth, middle, 0]))
+    springs.push(spring.rotate(90, [0, 0, 0], [0, 0, 1]).translate([-halfWidth, middle, 0]))
+  }
+
+  return springs
+}
 
 type Point = [number, number]
 
-/**
- * An outline given across the seam (u, from the seam towards the female piece) and along it (v),
- * stood up through the plate's height and past it. Across x it points to +x, across y to +y, so
- * the piece on the left or in front carries the tab.
- */
-const upright = (joint: Joint, points: Point[]): Shape3D => {
-  const placed = points.map(([u, v]): Point => {
-    if (joint.across === 'x') {
-      return [joint.at + u, joint.along + v]
-    }
-
-    return [joint.along + v, joint.at + u]
-  })
-
-  const [first, ...rest] = placed
+const polygon = (points: Point[]): Drawing => {
+  const [first, ...rest] = points
   let pen = draw(first)
   for (const point of rest) {
     pen = pen.lineTo(point)
   }
 
-  const sketch = pen.close().sketchOnPlane('XY', -1) as Sketch
-
-  return sketch.extrude(PLATE_HEIGHT + 2) as Shape3D
+  return pen.close()
 }
 
-/** The tab's half width at `u` past its seam. */
-const tabHalf = (u: number): number => {
-  return TAB_ROOT / 2 + TAB_SLOPE * u
+/** Where a clip goes: across a seam at `at`, mid-cell at `along` on it. */
+export type ClipSpot = {
+  across: 'x' | 'y'
+  at: number
+  along: number
+  /** The piece left of or in front of the seam. */
+  column: number
+  row: number
 }
 
-/** The round tab grown by `grow` all round, placed as `upright` places an outline. */
-const roundTabOf = (joint: Joint, grow: number): Shape3D => {
-  const half = NECK_WIDTH / 2 + grow
-  const bottom = -1
-  const height = PLATE_HEIGHT + 2
-  const neck = makeBox([-1, -half, bottom], [HEAD_AT, half, bottom + height])
-  const head = makeCylinder(HEAD_RADIUS + grow, height, [HEAD_AT, 0, bottom])
-  const tab = neck.fuse(head)
-  if (joint.across === 'x') {
-    return tab.translate([joint.at, joint.along, 0])
-  }
-
-  return tab.rotate(90, [0, 0, 0], [0, 0, 1]).translate([joint.along, joint.at, 0])
-}
-
-const tabOf = (joint: Joint): Shape3D => {
-  if (joint.round) {
-    return roundTabOf(joint, 0)
-  }
-
-  const back = -1
-  const cutAt = TRAPEZOID_REACH - TAB_CORNER_CUT
-  const end = tabHalf(TRAPEZOID_REACH) - TAB_CORNER_CUT
-
-  return upright(joint, [
-    [back, -tabHalf(back)],
-    [cutAt, -tabHalf(cutAt)],
-    [TRAPEZOID_REACH, -end],
-    [TRAPEZOID_REACH, end],
-    [cutAt, tabHalf(cutAt)],
-    [back, tabHalf(back)],
-  ])
-}
-
-/** The tab with every side moved out by its play, the trapezoid's corners sharp. */
-const pocketOf = (joint: Joint): Shape3D => {
-  if (joint.round) {
-    return roundTabOf(joint, ROUND_PLAY)
-  }
-
-  const half = (u: number) => {
-    return tabHalf(u) + PLAY * Math.hypot(1, TAB_SLOPE)
-  }
-  const back = -1 - PLAY
-  const front = TRAPEZOID_REACH + PLAY
-
-  return upright(joint, [
-    [back, -half(back)],
-    [front, -half(front)],
-    [front, half(front)],
-    [back, half(back)],
-  ])
-}
-
-/**
- * The plate within a tab's outline, cut flat at the lowest point of its top, so the tab keeps no
- * sliver of the socket slope it reaches into. The top is every face that is neither upright nor
- * the bottom: the plate has no face pointing down but its bottom. Upright is told by the
- * normal's tilt, not by the sign of the area seen from above, which the mesh's 32-bit vertices
- * leave as noise on an upright face.
- */
-const flatTop = (tab: Shape3D): Shape3D => {
-  const { vertices, triangles } = tab.mesh({ tolerance: 0.01, angularTolerance: 0.1 })
-  let lowest = PLATE_HEIGHT
-  for (let index = 0; index < triangles.length; index += 3) {
-    const [a, b, c] = [0, 1, 2].map((corner) => {
-      const start = triangles[index + corner] * 3
-      return [vertices[start], vertices[start + 1], vertices[start + 2]]
-    })
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
-    const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-    const tilt = Math.abs(normal[2]) / Math.hypot(...normal)
-    const isBottom = Math.max(a[2], b[2], c[2]) < 1e-6
-    if (tilt > 0.01 && !isBottom) {
-      lowest = Math.min(lowest, a[2], b[2], c[2])
-    }
-  }
-
-  const [low, high] = tab.boundingBox.bounds
-  const below = makeBox([low[0] - 1, low[1] - 1, -1], [high[0] + 1, high[1] + 1, lowest])
-  return tab.intersect(below)
-}
-
-/**
- * How far in from the grid's edge a tab there is centred: in the middle of the band of solid
- * border outside the grid line and half rib inside it.
- */
-const edgeShiftOf = (border: number): number => {
-  return (HALF_RIB - border) / 2
-}
-
-/** Whether that band leaves the pocket a wall of at least MIN_POCKET_WALL either side. */
-const holdsEdgeTab = (border: number): boolean => {
-  return (border + HALF_RIB - 2 * POCKET_HALF) / 2 >= MIN_POCKET_WALL
-}
-
-/**
- * Where the tabs sit along the seams that run along `axis`, for each stretch between two pieces: at
- * each grid line within the stretch, and at an end of the seam either in the middle of an open
- * border, on the seam bar, or at the grid's edge. A grid-edge tab that would leave its pocket too
- * thin a wall, under a closed border narrower than 2.01, is left out, unless its stretch would
- * then have none, as on a stretch one cell long. Its tab there is the round one, its pocket
- * narrower: the outer wall is thinner than a line, down to 0.085 with no border, so the pocket
- * shows on the outside, and the pieces still lock.
- */
-const alongSeam = (layout: PlateLayout, axis: 'x' | 'y'): Stop[] => {
+/** A clip on every cell each seam runs through. */
+export const clipSpots = (layout: PlateLayout): ClipSpot[] => {
   const { pitch } = layout
-  const start = gridStart(layout)[axis]
-  const cells = axis === 'x' ? layout.nx : layout.ny
-  const extent = axis === 'x' ? layout.width : layout.depth
-  const border = layout.border[axis]
-  const cuts = cutsOf(axis === 'x' ? layout.columns : layout.rows, start, pitch)
-  const stops = [start, ...cuts, start + cells * pitch]
-  const shift = edgeShiftOf(border)
-  const middle = (start - GRID_WALL + (-extent / 2 + RIM)) / 2
-  const keepsEdge = isOpen(border) || holdsEdgeTab(border)
-  const alongs: Stop[] = []
-  for (let index = 0; index + 1 < stops.length; index++) {
-    const low = stops[index]
-    const high = stops[index + 1]
-    const lines: number[] = []
-    const stretch = Math.round((high - low) / pitch)
-    for (let step = 1; step < stretch; step++) {
-      lines.push(low + step * pitch)
-    }
-
-    const ends: number[] = []
-    if (index === 0) {
-      ends.push(isOpen(border) ? middle : low + shift)
-    }
-
-    if (index === stops.length - 2) {
-      ends.push(isOpen(border) ? -middle : high - shift)
-    }
-
-    for (const along of lines) {
-      alongs.push({ along, round: false })
-    }
-
-    if (keepsEdge || lines.length === 0) {
-      for (const along of ends) {
-        alongs.push({ along, round: !keepsEdge })
-      }
-    }
+  const start = gridStart(layout)
+  const xCuts = cutsOf(layout.columns, start.x, pitch)
+  const yCuts = cutsOf(layout.rows, start.y, pitch)
+  const pieceAt = (cuts: number[], value: number) => {
+    return cuts.filter((cut) => cut < value).length
   }
 
-  return alongs
+  const spots: ClipSpot[] = []
+  xCuts.forEach((at, column) => {
+    for (let cell = 0; cell < layout.ny; cell++) {
+      const along = start.y + (cell + 0.5) * pitch
+      spots.push({ across: 'x', at, along, column, row: pieceAt(yCuts, along) })
+    }
+  })
+  yCuts.forEach((at, row) => {
+    for (let cell = 0; cell < layout.nx; cell++) {
+      const along = start.x + (cell + 0.5) * pitch
+      spots.push({ across: 'y', at, along, column: pieceAt(xCuts, along), row })
+    }
+  })
+  return spots
 }
 
-const jointsOf = (layout: PlateLayout): Joint[] => {
-  const start = gridStart(layout)
-  const xCuts = cutsOf(layout.columns, start.x, layout.pitch)
-  const yCuts = cutsOf(layout.rows, start.y, layout.pitch)
-  const joints: Joint[] = []
-  const alongY = alongSeam(layout, 'y')
-  for (const at of xCuts) {
-    for (const stop of alongY) {
-      joints.push({ ...stop, across: 'x', at })
-    }
+/** A shape made across a seam on x 0, centred on y 0, moved to its spot. */
+const toSpot = (shape: Shape3D, spot: ClipSpot): Shape3D => {
+  if (spot.across === 'x') {
+    return shape.translate([spot.at, spot.along, 0])
   }
 
-  const alongX = alongSeam(layout, 'x')
-  for (const at of yCuts) {
-    for (const stop of alongX) {
-      joints.push({ ...stop, across: 'y', at })
-    }
-  }
+  return shape.rotate(90, [0, 0, 0], [0, 0, 1]).translate([spot.along, spot.at, 0])
+}
 
-  return joints
+/** What the pieces lose under a clip: the rib through the plate's height, but for the core. */
+const clipRoomOf = (spot: ClipSpot): Shape3D => {
+  const window = CLIP_LENGTH + 2 * CLIP_PLAY
+  const top = PLATE_HEIGHT + 1
+  const room = makeBox([-CLIP_ROOM, -window / 2, -1], [CLIP_ROOM, window / 2, top])
+  const core = makeBox([-CORE_HALF, -window / 2 - 1, -1], [CORE_HALF, window / 2 + 1, CORE_TOP])
+  return toSpot(room.cut(core), spot)
+}
+
+/**
+ * The clip as it prints, standing on an end: its section on the bed, across the seam along x and
+ * up along y, its length up.
+ */
+export const plateClip = (): Shape3D => {
+  const foot = BASEPLATE_UPPER + BASEPLATE_LOWER
+  const straight = BASEPLATE_CLEARANCE + BASEPLATE_LOWER
+  const shoulder = straight + BASEPLATE_STRAIGHT
+  const mouth = CORE_HALF + CLIP_PLAY
+  const groove = CORE_TOP + CLIP_PLAY
+  const right: Point[] = [
+    [mouth + CLIP_MOUTH, 0],
+    [foot, 0],
+    [foot, BASEPLATE_CLEARANCE],
+    [BASEPLATE_UPPER, straight],
+    [BASEPLATE_UPPER, shoulder],
+    [CLIP_TOP_CUT, PLATE_HEIGHT - CLIP_TOP_CUT],
+  ]
+  const left = right.toReversed().map(([u, v]): Point => [-u, v])
+  const inside: Point[] = [
+    [-mouth, CLIP_MOUTH],
+    [-mouth, groove],
+    [mouth, groove],
+    [mouth, CLIP_MOUTH],
+  ]
+  const section = polygon([...right, ...left, ...inside])
+  return section.sketchOnPlane('XY', 0).extrude(CLIP_LENGTH) as Shape3D
+}
+
+/** The clip pressed on at its spot. */
+export const clipInPlace = (spot: ClipSpot): Shape3D => {
+  const lying = plateClip().rotate(90, [0, 0, 0], [1, 0, 0])
+  return toSpot(lying.translate([0, CLIP_LENGTH / 2, 0]), spot)
 }
 
 export type PlatePiece = {
@@ -526,18 +434,13 @@ export type PlatePiece = {
 
 const bounds = (sizes: number[], start: number, pitch: number, extent: number) => {
   const cuts = cutsOf(sizes, start, pitch)
-  const edges = [-extent / 2 - 1, ...cuts, extent / 2 + 1]
+  const edges = [-extent / 2 - SPRING_REACH - 1, ...cuts, extent / 2 + SPRING_REACH + 1]
   return sizes.map((_, index) => [edges[index], edges[index + 1]] as const)
 }
 
-const indexAt = (spans: (readonly [number, number])[], value: number): number => {
-  return spans.findIndex(([low, high]) => value > low && value < high)
-}
-
 /**
- * The plate cut into its pieces. Each piece is the plate within its own span, with its tabs, less
- * the pockets for its neighbours' tabs. A tab is the plate within the tab's outline on the far side
- * of the seam, cut flat below where the neighbour's socket slope begins.
+ * The plate cut into its pieces. Each piece is the plate within its own span, less the room under
+ * the clips on its seams.
  */
 export const platePieces = (layout: PlateLayout): PlatePiece[] => {
   const kit = kitOf(layout)
@@ -552,38 +455,17 @@ export const platePieces = (layout: PlateLayout): PlatePiece[] => {
     return { x0, y0, x1, y1 }
   }
 
-  const tabs = new Map<string, Shape3D[]>()
-  const pockets = new Map<string, Placed[]>()
-  const add = <T>(map: Map<string, T[]>, column: number, row: number, item: T) => {
-    const key = `${column},${row}`
-    map.set(key, [...(map.get(key) ?? []), item])
-  }
-
-  for (const joint of jointsOf(layout)) {
-    // The male piece is the one just before the seam.
-    const before = joint.at - 0.5
-    const isX = joint.across === 'x'
-    const column = indexAt(spans.x, isX ? before : joint.along)
-    const row = indexAt(spans.y, isX ? joint.along : before)
-    const female = isX ? { column: column + 1, row } : { column, row: row + 1 }
-    const outline = tabOf(joint).intersect(boxOf(areaAt(female.column, female.row)))
-    // The round tab sits in a band that slopes to nothing at the top: cut flat, nothing of it
-    // is left, so it keeps the plate's shape.
-    const tab = kit.plateWithin(outline)
-    add(tabs, column, row, joint.round ? tab : flatTop(tab))
-    const pocket = pocketOf(joint)
-    add(pockets, female.column, female.row, { shape: pocket, area: areaOf(pocket) })
-  }
+  const rooms = clipSpots(layout).map((spot) => {
+    const shape = clipRoomOf(spot)
+    return { shape, area: areaOf(shape) }
+  })
 
   const pieces: PlatePiece[] = []
   spans.y.forEach((_, row) => {
     spans.x.forEach((_, column) => {
-      const key = `${column},${row}`
       const area = areaAt(column, row)
-      const holes = pockets.get(key) ?? []
-      const border = kit.borderIn(area, holes)
-      const others = [...(border === null ? [] : [border]), ...(tabs.get(key) ?? [])]
-      const shape = glued(kit.cellsIn(area, holes), others)
+      const border = kit.borderIn(area, [])
+      const shape = glued(kit.cellsIn(area, rooms), border === null ? [] : [border])
       const name = `${String.fromCharCode(65 + column)}${row + 1}`
       pieces.push({ name, column, row, shape })
     })
