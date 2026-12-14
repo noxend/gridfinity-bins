@@ -72,8 +72,8 @@ const BEAD_HALF = 4.0
 
 /** Divider slots: a pair of ribs on each wall a cell line meets, a 1.6 plate between them. */
 export const SLOT_HALF = 0.95
-const RIB = 1.2
-const RIB_INSET = 3.8
+export const RIB = 1.2
+export const RIB_INSET = 3.8
 /**
  * A rib starts inside the wall. On a cell line in the middle of a side the recess, cut after,
  * clears it back to the tongue's face.

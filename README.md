@@ -18,8 +18,8 @@ project with each part on its own plate.
   allows fewer cells.
 - A lid that snaps on with a flap down each side, and a grid of Gridfinity sockets to glue on it,
   so a smaller bin stands on the lid.
-- Dividers that slide into ribs between the cells, a shelf for 12 mm label tape, and a scoop on the
-  front wall.
+- Dividers that slide into ribs between the cells, held at the top by short slots under the lid,
+  a shelf for 12 mm label tape, and a scoop on the front wall.
 - Fit an object: type its outside size and get the smallest bin that holds it under the lid.
 - Baseplates for a drawer: type the space to fill, the corner radius and the cell size. Whole cells
   fill it, with what is left over as an even border. The plate is an open frame, the cells open

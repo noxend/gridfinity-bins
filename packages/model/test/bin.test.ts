@@ -117,6 +117,7 @@ describe('dividers', () => {
     { nx: 2, ny: 2, units: 4 },
     { nx: 3, ny: 2, units: 3 },
     { nx: 3, ny: 2, units: 3, pitch: 60 },
+    { nx: 2, ny: 1, units: 2 },
   ]
   const variants: BinOptions[] = [{ dividers: true }, { label: true, scoop: true, dividers: true }]
   for (const size of sizes) {
@@ -125,7 +126,7 @@ describe('dividers', () => {
       const named = `${size.nx}x${size.ny}x${size.units} at ${pitch} ${JSON.stringify(options)}`
       it(`stand in the slots of ${named}, cross each other and clear the lid`, () => {
         const shape = bin(size, options)
-        const cover = lid(size)
+        const cover = lid(size, options)
         const parts = dividers(size)
         assert.equal(parts.length, size.nx - 1 + size.ny - 1)
         for (const [index, part] of parts.entries()) {
@@ -133,6 +134,36 @@ describe('dividers', () => {
           assert.equal(overlap(part, cover), 0, `divider ${index} under the lid`)
           for (const other of parts.slice(index + 1)) {
             assert.equal(overlap(part, other), 0, `divider ${index} where it crosses`)
+          }
+        }
+      })
+
+      // The lid holds each divider's top in every cell it crosses: pushed 0.5 aside, past the
+      // slot's play of 0.15, a divider runs into it there. The lid touches the bin only where it
+      // snaps on, as the lid without dividers does, whichever way round it is put on.
+      it(`has the lid hold the dividers of ${named}`, () => {
+        const shape = bin(size, options)
+        const cover = lid(size, options)
+        const snap = overlap(shape, lid(size))
+        const turns = size.nx === size.ny ? [0, 90, 180, 270] : [0, 180]
+        for (const turn of turns) {
+          const turned = cover.clone().rotate(turn, [0, 0, 0], [0, 0, 1])
+          assert.ok(Math.abs(overlap(shape, turned) - snap) < 1e-3, `the lid turned ${turn}`)
+        }
+        for (const [index, part] of dividers(size).entries()) {
+          const isAlongY = index < size.nx - 1
+          const cells = isAlongY ? size.ny : size.nx
+          for (let cell = 0; cell < cells; cell++) {
+            const low = (cell - cells / 2) * pitch
+            const high = low + pitch
+            const box = isAlongY
+              ? makeBox([-500, low, -1], [500, high, 100])
+              : makeBox([low, -500, -1], [high, 500, 100])
+            for (const push of [-0.5, 0.5]) {
+              const offset: [number, number, number] = isAlongY ? [push, 0, 0] : [0, push, 0]
+              const pushed = part.clone().translate(offset).intersect(box)
+              assert.ok(overlap(pushed, cover) > 0, `divider ${index} cell ${cell} pushed ${push}`)
+            }
           }
         }
       })
@@ -243,7 +274,7 @@ describe('every corner of the range', () => {
         assert.equal(openEdges(shape), 0)
         assertNear(shape.boundingBox.width, size.nx * pitch - 0.5, 'width')
         assertNear(shape.boundingBox.height, size.ny * pitch - 0.5, 'depth')
-        const cover = lid(size)
+        const cover = lid(size, options)
         assert.equal(cover.solids.length, 1, 'lid solids')
         assert.equal(openEdges(cover), 0, 'lid open edges')
       })
