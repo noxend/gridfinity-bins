@@ -11,9 +11,9 @@ import { BASEPLATE_RADIUS, BASEPLATE_STRAIGHT, BASEPLATE_UPPER } from './standar
 /**
  * A baseplate for a space of any size: an open frame of whole cells, an even border round it. A
  * border wide enough is opened to a rim, a wall along the grid and a rib on each grid line; with
- * springs, the rim between two ribs on a straight edge is a beam bowed out. One too large for the
- * bed is cut on cell lines into pieces, held together by clips pressed on over the seams. The
- * plate is centred on the origin, its bottom at z 0.
+ * springs, the rim between two ribs on a straight edge is a beam held at one rib and leaning out
+ * to a free end. One too large for the bed is cut on cell lines into pieces, held together by
+ * clips pressed on over the seams. The plate is centred on the origin, its bottom at z 0.
  */
 
 export const PLATE_HEIGHT = BASEPLATE_HEIGHT
@@ -33,8 +33,10 @@ const CLIP_MOUTH = 0.3
 /** Wider than the rib at its foot, so the room under a clip takes all of the rib. */
 const CLIP_ROOM = 3
 
-/** A spring's beam, as thick as the rim. */
-const SPRING_BEAM = RIM
+/** A spring's beam, thicker than the rim, since only one end holds it. */
+const SPRING_BEAM = 1.6
+/** The slot between a beam's free end and the rib past it. */
+const SPRING_SLOT = 1
 /** Its outside leans out over this height at the bottom, under 45 degrees. */
 const SPRING_LEAD = 1.4
 
@@ -276,18 +278,22 @@ const borderOpenings = (layout: PlateLayout): Shape3D[] => {
   return boxes
 }
 
-/** A beam's section, `bow` out at its middle, across u from -span / 2, its outer ends at v 0. */
-const beamSection = (span: number, bow: number): Drawing => {
+/**
+ * A beam's section across a gap from u -span / 2: held at that end with its outer face at v 0, it
+ * leans straight out to `reach` at its free end, rounded, SPRING_SLOT short of the gap's far end.
+ */
+const beamSection = (span: number, reach: number): Drawing => {
   const half = span / 2
+  const cap = SPRING_BEAM / 2
+  const tip = half - SPRING_SLOT - cap
   return draw([-half, -SPRING_BEAM])
     .lineTo([-half, 0])
-    .threePointsArcTo([half, 0], [0, bow])
-    .lineTo([half, -SPRING_BEAM])
-    .threePointsArcTo([-half, -SPRING_BEAM], [0, bow - SPRING_BEAM])
+    .lineTo([tip, reach])
+    .threePointsArcTo([tip, reach - SPRING_BEAM], [tip + cap, reach - cap])
     .close()
 }
 
-/** A spring along x bowing out to +y, its ends' outer faces at y 0, its lead at the bottom. */
+/** A spring along x leaning out to +y, held at its -x end, its lead at the bottom. */
 const springOf = (span: number): Shape3D => {
   const foot = beamSection(span, 0.01).sketchOnPlane('XY', 0) as Sketch
   const full = () => {

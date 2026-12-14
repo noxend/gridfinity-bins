@@ -340,12 +340,13 @@ describe('a baseplate with springs', () => {
     assert.ok(overhangArea(plate) < 0.01)
   })
 
-  // Mid-gap on the back, above the lead: the rim's place at 27.3 to 28.5 is empty, the beam
-  // bowed out to 28.55 to 29.75.
-  it('has a beam bowed out where the rim was', () => {
-    assert.ok(shareIn(plate, [20, 27.4, 2], [22, 28.4, 4.8]) < 0.001, 'rim gone')
-    assert.ok(shareIn(plate, [20, 28.7, 2], [22, 29.6, 4.8]) > 0.999, 'beam there')
-    assert.ok(shareIn(plate, [-49.4, -1, 2], [-48.4, 1, 4.8]) < 0.001, 'side rim gone')
+  // The back gap runs x 1 to 41 between the ribs, the body's edge at y 28.5. Near its free end
+  // the beam stands past the body; between that end and the rib at x 42 the border is open right
+  // through, and the same on the left side, whose gap runs y -20 to 20 past x -49.5.
+  it('has beams held at one end, free at the other', () => {
+    assert.ok(shareIn(plate, [37.5, 28.6, 2], [38.5, 29.5, 4.8]) > 0.999, 'beam out near its end')
+    assert.ok(shareIn(plate, [40.1, 27.4, 0.2], [40.9, 29.8, 4.8]) < 0.001, 'back slot')
+    assert.ok(shareIn(plate, [-51, 19.1, 0.2], [-48.6, 19.9, 4.8]) < 0.001, 'side slot')
   })
 
   // The corner gaps past the end ribs keep their rim; the outline is straight up to x -45.5.

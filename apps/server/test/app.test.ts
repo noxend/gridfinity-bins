@@ -308,7 +308,7 @@ describe('a baseplate in one piece', () => {
 })
 
 // 100 x 58 with springs: the plate is 99 x 57, 2 x 1 cells with an open border of 7.5 all round,
-// and its springs bow 1.25 past it, 0.75 past the space's walls.
+// and its springs lean out 1.25 past it, 0.75 past the space's walls.
 describe('a baseplate with springs', () => {
   it('is named with its springs and reaches past the space it was given', async () => {
     const app = appOn(data)

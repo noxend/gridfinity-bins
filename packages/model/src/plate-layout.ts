@@ -31,7 +31,7 @@ const BORDER_RIB = 2
 
 /** With springs, the plate's body is this much inside the space on every side. */
 export const SPRING_CLEAR = 0.5
-/** How far a spring bows out past the plate's body. */
+/** How far a spring's free end leans out past the plate's body. */
 export const SPRING_REACH = 1.25
 
 export type PlateSpace = {

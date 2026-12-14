@@ -27,8 +27,9 @@ project with each part on its own plate.
   each grid line. A plate too large for the 256 mm bed is cut on cell lines into pieces, held
   together by clips pressed on from above over the seams, one on each cell a seam runs through.
   With springs on, the size is the drawer's inside: the plate is 0.5 mm in from each wall, and the
-  rim of an open border, between two ribs on a straight edge, is a beam bowed out 0.75 mm past
-  the wall. A side can be up to 1000 mm, the area up to that of a 700 × 700 mm square.
+  rim of an open border, between two ribs on a straight edge, is a beam held at one rib whose
+  free end leans out 0.75 mm past the wall. A side can be up to 1000 mm, the area up to that of
+  a 700 × 700 mm square.
 - A 3MF for Bambu Studio, set up for a 256 × 256 mm bed, a 0.4 mm nozzle and white PLA: the bin,
   the lid upside down, the grid and the dividers on their own plates; for a baseplate, each
   piece on its own plate, named by its place (A1, B1, A2), and the clips standing on an end.
